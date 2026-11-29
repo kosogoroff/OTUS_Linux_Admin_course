@@ -723,3 +723,396 @@ root@testServer2:~#
 - testServer2 (IP-адрес 10.10.10.2) и testClient2 (IP-адрес 10.10.10.253) находятся в VLAN 2.
 
 
+## 2. Конфигурируем статический bonding в режиме active-backup между inetRouter и centralRouter
+
+Bond интерфейс будет работать через порты eth1 и eth2.
+
+#### Конфигурируем интерфейсы bond0 (master) и физические интерфейсы eth1,eth2 (slave)  на inetRouter и centralRouter:
+
+На inetRouter:
+
+```
+admin_insta11@mv334 lacp_lab]$ vagrant ssh inetRouter
+Last login: Sat Nov 28 15:49:46 2026 from 10.0.2.2
+[vagrant@inetRouter ~]$ 
+[vagrant@inetRouter ~]$ sudo -i
+[root@inetRouter ~]# 
+[root@inetRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-eth1
+[root@inetRouter ~]# 
+[root@inetRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-eth2
+[root@inetRouter ~]# 
+[root@inetRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-bond0
+[root@inetRouter ~]# 
+[root@inetRouter ~]# 
+[root@inetRouter ~]# cat /etc/sysconfig/network-scripts/ifcfg-eth1
+#Имя физического интерфейса
+DEVICE=eth1
+#Включать интерфейс при запуске системы
+ONBOOT=yes
+#Отключение DHCP-клиента
+BOOTPROTO=none
+#Указываем, что порт часть bond-интерфейса
+MASTER=bond0
+#Указываем роль bond
+SLAVE=yes
+NM_CONTROLLED=yes
+USERCTL=no
+[root@inetRouter ~]# 
+[root@inetRouter ~]# cat /etc/sysconfig/network-scripts/ifcfg-eth2
+#Имя физического интерфейса
+DEVICE=eth2
+#Включать интерфейс при запуске системы
+ONBOOT=yes
+#Отключение DHCP-клиента
+BOOTPROTO=none
+#Указываем, что порт часть bond-интерфейса
+MASTER=bond0
+#Указываем роль bond
+SLAVE=yes
+NM_CONTROLLED=yes
+USERCTL=no
+[root@inetRouter ~]# 
+[root@inetRouter ~]# cat /etc/sysconfig/network-scripts/ifcfg-bond0
+DEVICE=bond0
+NAME=bond0
+#Тип интерфейса — bond
+TYPE=Bond
+BONDING_MASTER=yes
+#Указаваем IP-адрес 
+IPADDR=192.168.255.1
+#Указываем маску подсети
+NETMASK=255.255.255.252
+ONBOOT=yes
+BOOTPROTO=static
+#Указываем режим работы bond-интерфейса Active-Backup
+# fail_over_mac=1 — данная опция «разрешает отвалиться» одному интерфейсу
+BONDING_OPTS="mode=1 miimon=100 fail_over_mac=1"
+NM_CONTROLLED=yes
+[root@inetRouter ~]# 
+[root@inetRouter ~]# systemctl restart NetworkManager
+[root@inetRouter ~]# 
+[root@inetRouter ~]# ip a
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host 
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:d8:a1:08 brd ff:ff:ff:ff:ff:ff
+    altname enp0s3
+    inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic noprefixroute eth0
+       valid_lft 86395sec preferred_lft 86395sec
+    inet6 fd17:625c:f037:2:c2e4:efb2:c36d:7dd1/64 scope global dynamic noprefixroute 
+       valid_lft 86395sec preferred_lft 14395sec
+    inet6 fe80::cdaf:3556:68bf:49f9/64 scope link noprefixroute 
+       valid_lft forever preferred_lft forever
+3: eth1: <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> mtu 1500 qdisc fq_codel master bond0 state UP group default qlen 1000
+    link/ether 08:00:27:54:b5:d5 brd ff:ff:ff:ff:ff:ff
+    altname enp0s8
+4: eth2: <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> mtu 1500 qdisc fq_codel master bond0 state UP group default qlen 1000
+    link/ether 08:00:27:78:e0:10 brd ff:ff:ff:ff:ff:ff
+    altname enp0s9
+5: eth3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:bd:35:84 brd ff:ff:ff:ff:ff:ff
+    altname enp0s19
+    inet 192.168.56.10/24 brd 192.168.56.255 scope global noprefixroute eth3
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:febd:3584/64 scope link 
+       valid_lft forever preferred_lft forever
+6: bond0: <BROADCAST,MULTICAST,MASTER,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 08:00:27:54:b5:d5 brd ff:ff:ff:ff:ff:ff
+    inet 192.168.255.1/30 brd 192.168.255.3 scope global noprefixroute bond0
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:fe54:b5d5/64 scope link 
+       valid_lft forever preferred_lft forever
+[root@inetRouter ~]#
+```
+
+и аналогично на centralRouter:
+
+```
+[vagrant@centralRouter ~]$ sudo -i
+[root@centralRouter ~]# 
+[root@centralRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-eth1
+[root@centralRouter ~]# 
+[root@centralRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-eth2
+[root@centralRouter ~]# 
+[root@centralRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-bond0
+[root@centralRouter ~]# 
+[root@centralRouter ~]# 
+[root@centralRouter ~]# cat /etc/sysconfig/network-scripts/ifcfg-eth1
+#Имя физического интерфейса
+DEVICE=eth1
+#Включать интерфейс при запуске системы
+ONBOOT=yes
+#Отключение DHCP-клиента
+BOOTPROTO=none
+#Указываем, что порт часть bond-интерфейса
+MASTER=bond0
+#Указываем роль bond
+SLAVE=yes
+NM_CONTROLLED=yes
+USERCTL=no
+[root@centralRouter ~]# 
+[root@centralRouter ~]# cat /etc/sysconfig/network-scripts/ifcfg-eth2
+#Имя физического интерфейса
+DEVICE=eth2
+#Включать интерфейс при запуске системы
+ONBOOT=yes
+#Отключение DHCP-клиента
+BOOTPROTO=none
+#Указываем, что порт часть bond-интерфейса
+MASTER=bond0
+#Указываем роль bond
+SLAVE=yes
+NM_CONTROLLED=yes
+USERCTL=no
+[root@centralRouter ~]# 
+[root@centralRouter ~]# cat /etc/sysconfig/network-scripts/ifcfg-bond0
+DEVICE=bond0
+NAME=bond0
+#Тип интерфейса — bond
+TYPE=Bond
+BONDING_MASTER=yes
+#Указаваем IP-адрес 
+IPADDR=192.168.255.2
+#Указываем маску подсети
+NETMASK=255.255.255.252
+ONBOOT=yes
+BOOTPROTO=static
+#Указываем режим работы bond-интерфейса Active-Backup
+# fail_over_mac=1 — данная опция «разрешает отвалиться» одному интерфейсу
+BONDING_OPTS="mode=1 miimon=100 fail_over_mac=1"
+NM_CONTROLLED=yes
+[root@centralRouter ~]# 
+[root@centralRouter ~]# vim /etc/sysconfig/network-scripts/ifcfg-bond0
+[root@centralRouter ~]# 
+[root@centralRouter ~]# systemctl restart NetworkManager
+[root@centralRouter ~]# 
+[root@centralRouter ~]# ip a
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host 
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:d8:a1:08 brd ff:ff:ff:ff:ff:ff
+    altname enp0s3
+    inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic noprefixroute eth0
+       valid_lft 86396sec preferred_lft 86396sec
+    inet6 fd17:625c:f037:2:3cd7:81cc:168a:8cdb/64 scope global dynamic noprefixroute 
+       valid_lft 86396sec preferred_lft 14396sec
+    inet6 fe80::b893:bed7:63c4:80c/64 scope link noprefixroute 
+       valid_lft forever preferred_lft forever
+3: eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:b4:1a:a3 brd ff:ff:ff:ff:ff:ff
+    altname enp0s8
+    inet6 fe80::d503:301b:7d8:7359/64 scope link noprefixroute 
+       valid_lft forever preferred_lft forever
+4: eth2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:b0:f2:84 brd ff:ff:ff:ff:ff:ff
+    altname enp0s9
+    inet6 fe80::cf5c:899f:efbf:808f/64 scope link noprefixroute 
+       valid_lft forever preferred_lft forever
+5: eth3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:5b:8a:85 brd ff:ff:ff:ff:ff:ff
+    altname enp0s17
+    inet 192.168.255.9/30 brd 192.168.255.11 scope global noprefixroute eth3
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:fe5b:8a85/64 scope link 
+       valid_lft forever preferred_lft forever
+6: eth4: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:68:e9:f0 brd ff:ff:ff:ff:ff:ff
+    altname enp0s19
+    inet 192.168.56.11/24 brd 192.168.56.255 scope global noprefixroute eth4
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:fe68:e9f0/64 scope link 
+       valid_lft forever preferred_lft forever
+7: bond0: <NO-CARRIER,BROADCAST,MULTICAST,MASTER,UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether fa:c2:ac:42:3a:ea brd ff:ff:ff:ff:ff:ff
+    inet 192.168.255.2/30 brd 192.168.255.3 scope global noprefixroute bond0
+       valid_lft forever preferred_lft forever
+[root@centralRouter ~]# 
+```
+
+### Проверяем прохождение трафика через созданный интерфейс bond0 и через физические интерфейсы eth1,eth2
+
+Запускаем бесконечный пинг с centralRouter на inetRouter:
+
+```
+[root@centralRouter ~]# ping 192.168.255.1
+PING 192.168.255.1 (192.168.255.1) 56(84) bytes of data.
+64 bytes from 192.168.255.1: icmp_seq=1 ttl=64 time=1.05 ms
+64 bytes from 192.168.255.1: icmp_seq=2 ttl=64 time=1.23 ms
+64 bytes from 192.168.255.1: icmp_seq=3 ttl=64 time=1.25 ms
+64 bytes from 192.168.255.1: icmp_seq=4 ttl=64 time=1.10 ms
+64 bytes from 192.168.255.1: icmp_seq=5 ttl=64 time=1.20 ms
+64 bytes from 192.168.255.1: icmp_seq=6 ttl=64 time=1.24 ms
+<...>
+```
+
+В это время на inetRouter смотрим статус интерфейса bond0 и прохождение трафика с помощью tcpdump:
+
+1. Трафик ICMP идёт через общий bond0 интерфейс и через физический интерфейс eth1 - активным интерфейсом
+является физический интерфейс eth1:
+
+```
+[root@inetRouter ~]# tcpdump -ni bond0
+dropped privs to tcpdump
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on bond0, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+15:19:57.316083 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 75, length 64
+15:19:57.316124 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 75, length 64
+15:19:58.334292 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 76, length 64
+15:19:58.334356 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 76, length 64
+15:19:59.335725 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 77, length 64
+15:19:59.335825 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 77, length 64
+15:20:00.336401 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 78, length 64
+15:20:00.336505 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 78, length 64
+^C
+8 packets captured
+8 packets received by filter
+0 packets dropped by kernel
+[root@inetRouter ~]#
+[root@inetRouter ~]# tcpdump -ni eth1 
+dropped privs to tcpdump
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on eth1, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+15:19:11.247590 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 29, length 64
+15:19:11.247654 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 29, length 64
+15:19:12.249053 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 30, length 64
+15:19:12.249163 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 30, length 64
+15:19:13.250368 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 31, length 64
+15:19:13.250434 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 31, length 64
+15:19:14.251885 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 32, length 64
+15:19:14.251989 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 32, length 64
+15:19:15.253250 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 33, length 64
+15:19:15.253346 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 33, length 64
+15:19:16.254751 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 34, length 64
+15:19:16.254842 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 34, length 64
+^C
+12 packets captured
+12 packets received by filter
+0 packets dropped by kernel
+[root@inetRouter ~]# tcpdump -ni eth2
+dropped privs to tcpdump
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on eth2, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+^C
+0 packets captured
+0 packets received by filter
+0 packets dropped by kernel
+[root@inetRouter ~]#
+[root@inetRouter ~]# cat /proc/net/bonding/bond0
+Ethernet Channel Bonding Driver: v5.14.0-687.39.1.el9_8.x86_64
+
+Bonding Mode: fault-tolerance (active-backup) (fail_over_mac active)
+Primary Slave: None
+Currently Active Slave: eth1
+MII Status: up
+MII Polling Interval (ms): 100
+Up Delay (ms): 0
+Down Delay (ms): 0
+Peer Notification Delay (ms): 0
+
+Slave Interface: eth1
+MII Status: up
+Speed: 1000 Mbps
+Duplex: full
+Link Failure Count: 1
+Permanent HW addr: 08:00:27:54:b5:d5
+Slave queue ID: 0
+
+Slave Interface: eth2
+MII Status: up
+Speed: 1000 Mbps
+Duplex: full
+Link Failure Count: 0
+Permanent HW addr: 08:00:27:78:e0:10
+Slave queue ID: 0
+[root@inetRouter ~]# 
+```
+
+2. Для проверки выключаем интерфейс eth1 и проверяем прохождение трафика .
+Теперь трафик ICMP идёт через общий bond0 интерфейс и через физический интерфейс eth2 - активным интерфейсом
+является физический интерфейс eth2.
+Включаем интерфейс eth1 обратно - но при этом прохождение трафика сохраняется через интерфейс eth2, он остаётся
+активным, несмотря на включение интерфейса eth1.
+
+
+```
+[root@inetRouter ~]# 
+[root@inetRouter ~]# ip link set dev eth1 down
+[root@inetRouter ~]# 
+[root@inetRouter ~]# 
+[root@inetRouter ~]# tcpdump -ni bond0
+dropped privs to tcpdump
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on bond0, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+15:20:42.453633 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 120, length 64
+15:20:42.453742 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 120, length 64
+15:20:43.454554 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 121, length 64
+15:20:43.454664 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 121, length 64
+15:20:44.456081 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 122, length 64
+15:20:44.456141 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 122, length 64
+^C
+6 packets captured
+6 packets received by filter
+0 packets dropped by kernel
+[root@inetRouter ~]# 
+[root@inetRouter ~]# tcpdump -ni eth1 
+tcpdump: eth1: That device is not up
+[root@inetRouter ~]# 
+[root@inetRouter ~]# tcpdump -ni eth2
+dropped privs to tcpdump
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on eth2, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+15:21:00.488538 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 138, length 64
+15:21:00.488602 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 138, length 64
+15:21:01.489547 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 139, length 64
+15:21:01.489611 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 139, length 64
+15:21:02.490844 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 140, length 64
+15:21:02.490910 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 140, length 64
+15:21:03.492389 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 141, length 64
+15:21:03.492496 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 141, length 64
+15:21:04.493896 IP 192.168.255.2 > 192.168.255.1: ICMP echo request, id 3, seq 142, length 64
+15:21:04.494042 IP 192.168.255.1 > 192.168.255.2: ICMP echo reply, id 3, seq 142, length 64
+^C
+10 packets captured
+10 packets received by filter
+0 packets dropped by kernel
+[root@inetRouter ~]# 
+[root@inetRouter ~]# ip link set dev eth1 up
+[root@inetRouter ~]# 
+[root@inetRouter ~]# cat /proc/net/bonding/bond0
+Ethernet Channel Bonding Driver: v5.14.0-687.39.1.el9_8.x86_64
+
+Bonding Mode: fault-tolerance (active-backup) (fail_over_mac active)
+Primary Slave: None
+Currently Active Slave: eth2
+MII Status: up
+MII Polling Interval (ms): 100
+Up Delay (ms): 0
+Down Delay (ms): 0
+Peer Notification Delay (ms): 0
+
+Slave Interface: eth1
+MII Status: up
+Speed: 1000 Mbps
+Duplex: full
+Link Failure Count: 1
+Permanent HW addr: 08:00:27:54:b5:d5
+Slave queue ID: 0
+
+Slave Interface: eth2
+MII Status: up
+Speed: 1000 Mbps
+Duplex: full
+Link Failure Count: 0
+Permanent HW addr: 08:00:27:78:e0:10
+Slave queue ID: 0
+[root@inetRouter ~]# 
+```
+
