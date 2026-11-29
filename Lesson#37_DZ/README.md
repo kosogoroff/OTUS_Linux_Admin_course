@@ -52,6 +52,8 @@ testClient2 <-> testServer2
 | testServer2    | 10.10.10.2/24                       | eth1         |
 
 
+## Создание ВМ средствами vagrant
+
 Vagrantfile для создания лабораторного стенда приведён ниже:
 
 ```
@@ -275,6 +277,7 @@ Complete!
 [root@inetRouter ~]# 
 ```
 
+## 1. Конфигурируем в общей локальной сети "testLAN" virtualbox связность ВМ testClient1 и testServer1 в VLAN 1 и связность ВМ testClient2 и testServer2 в VLAN 2
 
 #### Конфигурируем интерфейсы на RHEL-based системах
 
@@ -428,3 +431,295 @@ PING 10.10.10.254 (10.10.10.254) 56(84) bytes of data.
 rtt min/avg/max/mdev = 1.216/1.330/1.749/0.209 ms
 [root@testServer1 ~]# 
 ```
+
+#### Конфигурируем интерфейсы на Ubuntu системах
+
+Конфигурируем интерфейсы на Ubuntu системах testClient2 и testServer2 (IP-адреса 10.10.10.253/24 и 10.10.10.2/24 соответственно), проверяем связность:
+
+```
+admin_insta11@mv334 lacp_lab]$ vagrant ssh testClient2
+Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-160-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+ System information as of Sun Nov 29 01:37:28 PM UTC 2026
+
+  System load:           0.16
+  Usage of /:            16.2% of 30.34GB
+  Memory usage:          25%
+  Swap usage:            0%
+  Processes:             141
+  Users logged in:       0
+  IPv4 address for eth0: 10.0.2.15
+  IPv6 address for eth0: fd17:625c:f037:2:a00:27ff:fe16:ddef
+
+
+This system is built by the Bento project by Chef Software
+More information can be found at https://github.com/chef/bento
+
+Use of this system is acceptance of the OS vendor EULA and License Agreements.
+Last login: Sat Nov 28 15:50:31 2026 from 10.0.2.2
+vagrant@testClient2:~$ 
+vagrant@testClient2:~$ sudo -i
+root@testClient2:~# 
+root@testClient2:~# ip a
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host 
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:16:dd:ef brd ff:ff:ff:ff:ff:ff
+    altname enp0s3
+    inet 10.0.2.15/24 metric 100 brd 10.0.2.255 scope global dynamic eth0
+       valid_lft 79579sec preferred_lft 79579sec
+    inet6 fd17:625c:f037:2:a00:27ff:fe16:ddef/64 scope global dynamic mngtmpaddr noprefixroute 
+       valid_lft 86256sec preferred_lft 14256sec
+    inet6 fe80::a00:27ff:fe16:ddef/64 scope link 
+       valid_lft forever preferred_lft forever
+3: eth1: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN group default qlen 1000
+    link/ether 08:00:27:29:79:fa brd ff:ff:ff:ff:ff:ff
+    altname enp0s8
+4: eth2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:aa:39:bf brd ff:ff:ff:ff:ff:ff
+    altname enp0s19
+    inet 192.168.56.31/24 brd 192.168.56.255 scope global eth2
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:feaa:39bf/64 scope link 
+       valid_lft forever preferred_lft forever
+root@testClient2:~#
+root@testClient2:~# cat > /etc/netplan/50-cloud-init.yaml
+# This file is generated from information provided by the datasource.  Changes
+# to it will not persist across an instance reboot.  To disable cloud-init's
+# network configuration capabilities, write a file
+# /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg with the following:
+# network: {config: disabled}
+network:
+    version: 2
+    ethernets:
+        eth0:
+            dhcp4: true
+        #В разделе ethernets добавляем порт, на котором будем настраивать VLAN
+        
+        eth1:
+    #Настройка VLAN
+    vlans:
+        #Имя VLANа
+        vlan2:
+          #Указываем номер VLAN`а
+          id: 2
+          #Имя физического интерфейса
+          link: enp0s8
+          #Отключение DHCP-клиента
+          dhcp4: no
+          #Указываем ip-адрес
+          addresses: [10.10.10.25
+root@testClient2:~# vi /etc/netplan/50-cloud-init.yaml
+root@testClient2:~# 
+root@testClient2:~# cat /etc/netplan/50-cloud-init.yaml
+# This file is generated from information provided by the datasource.  Changes
+# to it will not persist across an instance reboot.  To disable cloud-init's
+# network configuration capabilities, write a file
+# /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg with the following:
+# network: {config: disabled}
+network:
+    version: 2
+    ethernets:
+        eth0:
+            dhcp4: true
+        #В разделе ethernets добавляем порт, на котором будем настраивать VLAN
+        eth1: {}
+    #Настройка VLAN
+    vlans:
+        #Имя VLANа
+        vlan2:
+          #Указываем номер VLAN`а
+          id: 2
+          #Имя физического интерфейса
+          link: eth1
+          #Отключение DHCP-клиента
+          dhcp4: no
+          #Указываем ip-адрес
+          addresses: [10.10.10.253/24]
+root@testClient2:~# 
+root@testClient2:~# netplan apply
+root@testClient2:~# 
+root@testClient2:~# ip a
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host 
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:16:dd:ef brd ff:ff:ff:ff:ff:ff
+    altname enp0s3
+    inet 10.0.2.15/24 metric 100 brd 10.0.2.255 scope global dynamic eth0
+       valid_lft 86358sec preferred_lft 86358sec
+    inet6 fd17:625c:f037:2:a00:27ff:fe16:ddef/64 scope global dynamic mngtmpaddr noprefixroute 
+       valid_lft 86359sec preferred_lft 14359sec
+    inet6 fe80::a00:27ff:fe16:ddef/64 scope link 
+       valid_lft forever preferred_lft forever
+3: eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:29:79:fa brd ff:ff:ff:ff:ff:ff
+    altname enp0s8
+    inet6 fe80::a00:27ff:fe29:79fa/64 scope link 
+       valid_lft forever preferred_lft forever
+4: eth2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:aa:39:bf brd ff:ff:ff:ff:ff:ff
+    altname enp0s19
+    inet 192.168.56.31/24 brd 192.168.56.255 scope global eth2
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:feaa:39bf/64 scope link 
+       valid_lft forever preferred_lft forever
+5: vlan2@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 08:00:27:29:79:fa brd ff:ff:ff:ff:ff:ff
+    inet 10.10.10.253/24 brd 10.10.10.255 scope global vlan2
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:fe29:79fa/64 scope link 
+       valid_lft forever preferred_lft forever
+root@testClient2:~# 
+root@testClient2:~# exit
+vagrant@testClient2:~$ exit
+logout
+[admin_insta11@mv334 lacp_lab]$ 
+[admin_insta11@mv334 lacp_lab]$ 
+[admin_insta11@mv334 lacp_lab]$ vagrant ssh testServer2
+Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-160-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+ System information as of Sun Nov 29 01:51:30 PM UTC 2026
+
+  System load:           0.08
+  Usage of /:            16.2% of 30.34GB
+  Memory usage:          26%
+  Swap usage:            0%
+  Processes:             143
+  Users logged in:       0
+  IPv4 address for eth0: 10.0.2.15
+  IPv6 address for eth0: fd17:625c:f037:2:a00:27ff:fe16:ddef
+
+
+This system is built by the Bento project by Chef Software
+More information can be found at https://github.com/chef/bento
+
+Use of this system is acceptance of the OS vendor EULA and License Agreements.
+Last login: Sat Nov 28 15:50:31 2026 from 10.0.2.2
+vagrant@testServer2:~$ 
+vagrant@testServer2:~$ sudo -i
+root@testServer2:~# 
+root@testServer2:~# cat > /etc/netplan/50-cloud-init.yaml
+# This file is generated from information provided by the datasource.  Changes
+# to it will not persist across an instance reboot.  To disable cloud-init's
+# network configuration capabilities, write a file
+# /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg with the following:
+# network: {config: disabled}
+network:
+    version: 2
+    ethernets:
+        eth0:
+            dhcp4: true
+        #В разделе ethernets добавляем порт, на котором будем настраивать VLAN
+        eth1: {}
+    #Настройка VLAN
+    vlans:
+        #Имя VLANа
+        vlan2:
+          #Указываем номер VLAN`а
+          id: 2
+          #Имя физического интерфейса
+          link: eth1
+          #Отключение DHCP-клиента
+          dhcp4: no
+          #Указываем ip-адрес
+          addresses: [10.10.10.2/24]
+root@testServer2:~# 
+root@testServer2:~# netplan apply
+root@testServer2:~# 
+root@testServer2:~# ip a
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host 
+       valid_lft forever preferred_lft forever
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:16:dd:ef brd ff:ff:ff:ff:ff:ff
+    altname enp0s3
+    inet 10.0.2.15/24 metric 100 brd 10.0.2.255 scope global dynamic eth0
+       valid_lft 86386sec preferred_lft 86386sec
+    inet6 fd17:625c:f037:2:a00:27ff:fe16:ddef/64 scope global dynamic mngtmpaddr noprefixroute 
+       valid_lft 86392sec preferred_lft 14392sec
+    inet6 fe80::a00:27ff:fe16:ddef/64 scope link 
+       valid_lft forever preferred_lft forever
+3: eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:bd:12:25 brd ff:ff:ff:ff:ff:ff
+    altname enp0s8
+    inet6 fe80::a00:27ff:febd:1225/64 scope link 
+       valid_lft forever preferred_lft forever
+4: eth2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 08:00:27:87:6e:df brd ff:ff:ff:ff:ff:ff
+    altname enp0s19
+    inet 192.168.56.32/24 brd 192.168.56.255 scope global eth2
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:fe87:6edf/64 scope link 
+       valid_lft forever preferred_lft forever
+5: vlan2@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 08:00:27:bd:12:25 brd ff:ff:ff:ff:ff:ff
+    inet 10.10.10.2/24 brd 10.10.10.255 scope global vlan2
+       valid_lft forever preferred_lft forever
+    inet6 fe80::a00:27ff:febd:1225/64 scope link 
+       valid_lft forever preferred_lft forever
+root@testServer2:~# 
+root@testServer2:~# ping 10.10.10.253
+PING 10.10.10.253 (10.10.10.253) 56(84) bytes of data.
+64 bytes from 10.10.10.253: icmp_seq=1 ttl=64 time=1.51 ms
+64 bytes from 10.10.10.253: icmp_seq=2 ttl=64 time=0.743 ms
+64 bytes from 10.10.10.253: icmp_seq=3 ttl=64 time=0.803 ms
+64 bytes from 10.10.10.253: icmp_seq=4 ttl=64 time=0.761 ms
+64 bytes from 10.10.10.253: icmp_seq=5 ttl=64 time=0.847 ms
+64 bytes from 10.10.10.253: icmp_seq=6 ttl=64 time=0.809 ms
+^C
+--- 10.10.10.253 ping statistics ---
+6 packets transmitted, 6 received, 0% packet loss, time 5009ms
+rtt min/avg/max/mdev = 0.743/0.911/1.506/0.267 ms
+root@testServer2:~# 
+root@testServer2:~# 
+root@testServer2:~# ping 10.10.10.254
+PING 10.10.10.254 (10.10.10.254) 56(84) bytes of data.
+From 10.10.10.2 icmp_seq=1 Destination Host Unreachable
+From 10.10.10.2 icmp_seq=2 Destination Host Unreachable
+From 10.10.10.2 icmp_seq=3 Destination Host Unreachable
+^C
+--- 10.10.10.254 ping statistics ---
+5 packets transmitted, 0 received, +3 errors, 100% packet loss, time 4104ms
+pipe 4
+root@testServer2:~# ping 10.10.10.1
+PING 10.10.10.1 (10.10.10.1) 56(84) bytes of data.
+From 10.10.10.2 icmp_seq=1 Destination Host Unreachable
+From 10.10.10.2 icmp_seq=2 Destination Host Unreachable
+From 10.10.10.2 icmp_seq=3 Destination Host Unreachable
+^C
+--- 10.10.10.1 ping statistics ---
+4 packets transmitted, 0 received, +3 errors, 100% packet loss, time 3071ms
+pipe 3
+root@testServer2:~# 
+```
+
+В листингах выше видно, что с testServer2 (10.10.10.2) проходят пинги до testClient2 (IP-адреса 10.10.10.253), но при этом
+не проходят до testServer1 (10.10.10.1) и до testClient1 (IP-адреса 10.10.10.254).
+Эти результаты соответствуют топологии и конфигурации сети: 
+
+- хотя все интерфейсы eth1 хостов testServer1 (10.10.10.1/24), testClient1 (10.10.10.254/24), testServer2 (10.10.10.2/24) и testClient2 (IP-адрес 10.10.10.253.24) находятся в одной сконфигурированной сети "testLAN" в virtualbox, и хотя все их адреса относятся у одной подсети 10.10.10.0.24, но при этом:
+  
+- testServer1 (IP-адрес 10.10.10.1) и testClient1 (IP-адрес 10.10.10.254) находятся в VLAN 1.
+
+- testServer2 (IP-адрес 10.10.10.2) и testClient2 (IP-адрес 10.10.10.253) находятся в VLAN 2.
+
+
