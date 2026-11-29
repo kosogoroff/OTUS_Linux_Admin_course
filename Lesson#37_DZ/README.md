@@ -21,9 +21,9 @@
     testServer1- 10.10.10.1
     testServer2- 10.10.10.1
 
-Равести вланами:
-testClient1 <-> testServer1
-testClient2 <-> testServer2
+Развести вланами:
+
+testClient1 <-> testServer1  ,   testClient2 <-> testServer2
 
 Между centralRouter и inetRouter "пробросить" 2 линка (общая inernal сеть) и объединить их в бонд, проверить работу c отключением интерфейсов.
 
@@ -1116,3 +1116,189 @@ Slave queue ID: 0
 [root@inetRouter ~]# 
 ```
 
+### Провизионинг сделанных конфигураций средствами ansible
+
+Все сделанные выше конфигурации можно реализовать средствами ansible
+
+Общий вид проекта:
+
+```
+[admin_insta11@mv334 lacp_lab]$ tree
+.
+├── ansible
+│   ├── hosts
+│   ├── provision.yml
+│   └── templates
+│       ├── 50-cloud-init.yaml.j2
+│       ├── ifcfg-bond0.j2
+│       └── ifcfg-vlan1.j2
+└── Vagrantfile
+
+2 directories, 6 files
+```
+
+Ниже приведён ansible playbook, inventory и необходимые шаблоны:
+
+```
+[admin_insta11@mv334 lacp_lab]$ cat ansible/hosts 
+[vagrant_boxes]
+
+inetRouter ansible_host=127.0.0.1 ansible_port=2222 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/inetRouter/virtualbox/private_key bond_ip=192.168.255.1
+office1Router ansible_host=127.0.0.1 ansible_port=2201 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/office1Router/virtualbox/private_key bond_ip=192.168.255.2
+testClient1 ansible_host=127.0.0.1 ansible_port=2202 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/testClient1/virtualbox/private_key vlan_id=1 vlan_ip=10.10.10.254
+testClient2 ansible_host=127.0.0.1 ansible_port=2204 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/testClient2/virtualbox/private_key vlan_id=2 vlan_ip=10.10.10.253
+testServer1 ansible_host=127.0.0.1 ansible_port=2203 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/testServer1/virtualbox/private_key vlan_id=1 vlan_ip=10.10.10.1
+testServer2 ansible_host=127.0.0.1 ansible_port=2205 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/testServer2/virtualbox/private_key vlan_id=2 vlan_ip=10.10.10.2
+centralRouter ansible_host=127.0.0.1 ansible_port=2200 ansible_private_key_file=/home/admin_insta11/lacp_lab/.vagrant/machines/centralRouter/virtualbox/private_key
+
+[vagrant_boxes:vars]
+ansible_user=vagrant
+ansible_python_interpreter=/usr/bin/python3
+host_key_checking=False
+[admin_insta11@mv334 lacp_lab]$ 
+[admin_insta11@mv334 lacp_lab]$ cat ansible/provision.yml 
+- name: Base set up
+  #Настройка производится на всех хостах
+  hosts: all
+  become: yes
+  tasks:
+  #Установка приложений на RedHat-based системах
+  - name: install software on CentOS
+    yum:
+      name:
+        - vim
+        - traceroute
+        - tcpdump
+        - net-tools
+      state: present
+      update_cache: true
+    when: (ansible_os_family == "RedHat")
+  
+  #Установка приложений на Debian-based системах
+  - name: install software on Debian-based
+    apt:
+      name: 
+        - vim
+        - traceroute
+        - tcpdump
+        - net-tools
+      state: present
+      update_cache: true
+    when: (ansible_os_family == "Debian")
+
+- name: set up vlan1 (RHEL-based hosts)
+  #Настройка будет производиться на хостах testClient1 и testServer1
+  hosts: testClient1,testServer1
+  #Настройка производится от root-пользователя
+  become: yes
+  tasks:
+  #Добавление темплейта в файл /etc/sysconfig/network-scripts/ifcfg-vlan1
+  - name: set up vlan1
+    template:
+      src: ifcfg-vlan1.j2
+      dest: /etc/sysconfig/network-scripts/ifcfg-vlan1
+      owner: root
+      group: root
+      mode: 0644
+  
+  #Перезапуск службы NetworkManager
+  - name: restart network for vlan1
+    service:
+      name: NetworkManager
+      state: restarted
+
+- name: set up vlan2 (Ubuntu hosts)
+  hosts: testClient2,testServer2
+  become: yes
+  tasks:
+  - name: set up vlan2
+    template:
+      src: 50-cloud-init.yaml.j2
+      dest: /etc/netplan/50-cloud-init.yaml 
+      owner: root
+      group: root
+      mode: 0644
+
+  - name: apply set up vlan2
+    shell: netplan apply
+    become: true
+
+- name: set up bond0
+  hosts: inetRouter,centralRouter
+  become: yes
+  tasks:
+  - name: set up ifcfg-bond0
+    template:
+      src: ifcfg-bond0.j2
+      dest: /etc/sysconfig/network-scripts/ifcfg-bond0
+      owner: root
+      group: root
+      mode: 0644
+  
+  - name: set up eth1,eth2
+    copy: 
+      src: "{{ item }}" 
+      dest: /etc/sysconfig/network-scripts/
+      owner: root
+      group: root
+      mode: 0644
+    with_items:
+      - templates/ifcfg-eth1
+      - templates/ifcfg-eth2
+  #Перезагрузка хостов 
+  - name: restart hosts for bond0
+    reboot:
+      reboot_timeout: 3600
+
+[admin_insta11@mv334 lacp_lab]$ 
+[admin_insta11@mv334 lacp_lab]$ cat ansible/templates/50-cloud-init.yaml.j2 
+# This file is generated from information provided by the datasource.  Changes
+# to it will not persist across an instance reboot.  To disable cloud-init's
+# network configuration capabilities, write a file
+# /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg with the following:
+# network: {config: disabled}
+network:
+    version: 2
+    ethernets:
+        enp0s3:
+            dhcp4: true
+     
+        enp0s8: {}
+    
+    vlans:
+        vlan{{ vlan_id }}:
+          id: {{ vlan_id }}
+          link: enp0s8
+          dhcp4: no
+          addresses: [{{ vlan_ip }}/24]
+[admin_insta11@mv334 lacp_lab]$ 
+[admin_insta11@mv334 lacp_lab]$ cat ansible/templates/ifcfg-bond0.j2 
+DEVICE=bond0
+NAME=bond0
+TYPE=Bond
+BONDING_MASTER=yes
+IPADDR={{ bond_ip }}
+NETMASK=255.255.255.252
+ONBOOT=yes
+BOOTPROTO=static
+BONDING_OPTS="mode=1 miimon=100 fail_over_mac=1"
+NM_CONTROLLED=yes
+USERCTL=no
+[admin_insta11@mv334 lacp_lab]$ 
+[admin_insta11@mv334 lacp_lab]$ cat ansible/templates/ifcfg-vlan1.j2 
+VLAN=yes
+TYPE=Vlan
+PHYSDEV=eth1
+VLAN_ID={{ vlan_id }}
+VLAN_NAME_TYPE=DEV_PLUS_VID_NO_PAD
+PROXY_METHOD=none
+BROWSER_ONLY=no
+BOOTPROTO=none
+IPADDR={{ vlan_ip }}
+PREFIX=24
+NAME=vlan{{ vlan_id }}
+DEVICE=eth1.{{ vlan_id }}
+ONBOOT=yes
+```
+
+Репозиторий для развёртывания и конфигурирования лабораторного стенда средствами vagrant + ansible выложен по ссылке:  
