@@ -2048,3 +2048,42 @@ The ipa-server-install command was successful
 [root@ipa ~]# 
 ```
 
+Проверяем выдачу билета сервером:
+
+```
+[root@ipa ~]# kinit admin
+Password for admin@OTUS.LAN: 
+[root@ipa ~]# 
+[root@ipa ~]# klist
+Ticket cache: KCM:0
+Default principal: admin@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/02/2026 17:31:36  12/03/2026 17:14:46  krbtgt/OTUS.LAN@OTUS.LAN
+[root@ipa ~]# 
+[root@ipa ~]# date
+Wed Dec  2 05:32:10 PM MSK 2026
+[root@ipa ~]#
+[root@ipa ~]# kdestroy
+[root@ipa ~]#
+[root@ipa ~]# klist
+klist: Credentials cache 'KCM:0' not found
+[root@ipa ~]#
+```
+
+
+freeIPA
+Заходим на WEB-интерфейс FreeIPA сервера:
+
+
+
+<img width="1281" height="683" alt="изображение" src="https://github.com/user-attachments/assets/a7413c8c-482d-4af4-8d2e-97b7b45e4dec" />
+
+
+<img width="1281" height="687" alt="изображение" src="https://github.com/user-attachments/assets/af567fd7-17a4-49c5-a298-f182a25260df" />
+
+
+
+
+
+
