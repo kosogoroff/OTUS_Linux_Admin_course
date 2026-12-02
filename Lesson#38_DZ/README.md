@@ -2083,7 +2083,162 @@ freeIPA
 <img width="1281" height="687" alt="изображение" src="https://github.com/user-attachments/assets/af567fd7-17a4-49c5-a298-f182a25260df" />
 
 
+3. Производим провизионинг клиентских ВМ
 
+Ниже приведён 
 
+```
+[admin_insta11@mv334 ldap_lab]$ tree
+.
+├── ansible
+│   ├── hosts
+│   ├── provision.yml
+│   └── templates
+│       └── hosts.j2
+└── Vagrantfile
 
+2 directories, 4 files
+[admin_insta11@mv334 ldap_lab]$
+[admin_insta11@mv334 ldap_lab]$ cat ansible/hosts 
+[clients]
+client1.otus.lan ansible_host=192.168.57.11 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/client1.otus.lan/virtualbox/private_key
+client2.otus.lan ansible_host=192.168.57.12 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/client2.otus.lan/virtualbox/private_key
+[admin_insta11@mv334 ldap_lab]$ 
+[admin_insta11@mv334 ldap_lab]$ cat ansible/provision.yml 
+- name: Base set up
+  hosts: all
+  #Выполнять действия от root-пользователя
+  become: yes
+  tasks:
+  #Установка текстового редактора Vim и chrony
+  - name: install softs on CentOS
+    yum:
+      name:
+        - vim
+        - chrony
+      state: present
+      update_cache: true
+  
+  # Собираем данные по запущенным сервисам
+  - name: gather service facts
+    service_facts:
+    
+  #Отключение firewalld и удаление его из автозагрузки, если firewalld есть среди сервисов
+  - name: disable firewalld
+    service:
+      name: firewalld
+      state: stopped
+      enabled: false
+    when: "'firewalld.service' in services"
+  
+  #Отключение SElinux из автозагрузки
+  #Будет применено после перезагрузки
+  - name: disable SElinux
+    selinux:
+      state: disabled
+  
+  #Отключение SElinux до перезагрузки
+  - name: disable SElinux now
+    shell: setenforce 0
+
+  #Установка временной зоны Европа/Москва    
+  - name: Set up timezone
+    timezone:
+      name: "Europe/Moscow"
+  
+  #Запуск службы Chrony, добавление её в автозагрузку
+  - name: enable chrony
+    service:
+      name: chronyd
+      state: restarted
+      enabled: true
+  
+  #Копирование файла /etc/hosts c правами root:root 0644
+  - name: change /etc/hosts
+    template:
+      src: hosts.j2
+      dest: /etc/hosts
+      owner: root
+      group: root
+      mode: 0644
+  
+  #Установка клиента Freeipa
+  - name: install module ipa-client
+    yum:
+      name:
+        - freeipa-client
+      state: present
+      update_cache: true
+  
+  #Запуск скрипта добавления хоста к серверу
+  - name: add host to ipa-server
+    shell: echo -e "yes\nyes" | ipa-client-install --mkhomedir --domain=OTUS.LAN --server=ipa.otus.lan --no-ntp -p admin -w 87654321
+[admin_insta11@mv334 ldap_lab]$ 
+[admin_insta11@mv334 ldap_lab]$ cat ansible/templates/hosts.j2 
+127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4
+::1         localhost localhost.localdomain localhost6 localhost6.localdomain6
+192.168.57.10 ipa.otus.lan ipa
+[admin_insta11@mv334 ldap_lab]$
+```
+
+**Примечание:** в Almalinux firewalld оказался неустановленным. Поэтому задача по удалению firewalld была дополнена проверкой наличия firewalld, чтобы при его отсутствии весь playbook не завершался при ошибке.
+
+После запуска playbook производится провизионинг клиентских ВМ:
+
+```
+[admin_insta11@mv334 ldap_lab]$ ansible-playbook -i ansible/hosts ansible/provision.yml 
+
+PLAY [Base set up] ***************************************************************************************************************************************************************************
+
+TASK [Gathering Facts] ***********************************************************************************************************************************************************************
+ok: [client2.otus.lan]
+ok: [client1.otus.lan]
+
+TASK [install softs on CentOS] ***************************************************************************************************************************************************************
+ok: [client2.otus.lan]
+ok: [client1.otus.lan]
+
+TASK [gather service facts] ******************************************************************************************************************************************************************
+ok: [client2.otus.lan]
+ok: [client1.otus.lan]
+
+TASK [disable firewalld] *********************************************************************************************************************************************************************
+skipping: [client1.otus.lan]
+skipping: [client2.otus.lan]
+
+TASK [disable SElinux] ***********************************************************************************************************************************************************************
+[WARNING]: SELinux state temporarily changed from 'enforcing' to 'permissive'. State change will take effect next reboot.
+changed: [client2.otus.lan]
+changed: [client1.otus.lan]
+
+TASK [disable SElinux now] *******************************************************************************************************************************************************************
+changed: [client1.otus.lan]
+changed: [client2.otus.lan]
+
+TASK [Set up timezone] ***********************************************************************************************************************************************************************
+changed: [client1.otus.lan]
+changed: [client2.otus.lan]
+
+TASK [enable chrony] *************************************************************************************************************************************************************************
+changed: [client2.otus.lan]
+changed: [client1.otus.lan]
+
+TASK [change /etc/hosts] *********************************************************************************************************************************************************************
+changed: [client1.otus.lan]
+changed: [client2.otus.lan]
+
+TASK [install module ipa-client] *************************************************************************************************************************************************************
+changed: [client2.otus.lan]
+changed: [client1.otus.lan]
+
+TASK [add host to ipa-server] ****************************************************************************************************************************************************************
+changed: [client2.otus.lan]
+changed: [client1.otus.lan]
+
+PLAY RECAP ***********************************************************************************************************************************************************************************
+client1.otus.lan           : ok=10   changed=7    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+client2.otus.lan           : ok=10   changed=7    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[admin_insta11@mv334 ldap_lab]$
+```
 
