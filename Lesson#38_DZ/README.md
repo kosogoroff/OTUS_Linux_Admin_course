@@ -2178,6 +2178,8 @@ client2.otus.lan ansible_host=192.168.57.12 ansible_user=vagrant ansible_ssh_pri
 127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4
 ::1         localhost localhost.localdomain localhost6 localhost6.localdomain6
 192.168.57.10 ipa.otus.lan ipa
+192.168.57.11 client1.otus.lan client1
+192.168.57.12 client2.otus.lan client2
 [admin_insta11@mv334 ldap_lab]$
 ```
 
@@ -2241,4 +2243,163 @@ client2.otus.lan           : ok=10   changed=7    unreachable=0    failed=0    s
 
 [admin_insta11@mv334 ldap_lab]$
 ```
+
+## 3. Проверка работы SSO
+
+Для проверки работы SSO:
+
+1. на сервере ipa создаём пользователя otus-user (для создания пользователя сначала нужно получить билет для пользователя admin):
+
+```
+[root@ipa ~]# 
+[root@ipa ~]# ipa user-add otus-user --first=Otus --last=User --password
+ipa: ERROR: did not receive Kerberos credentials
+[root@ipa ~]# 
+[root@ipa ~]# kinit admin
+Password for admin@OTUS.LAN: 
+[root@ipa ~]# 
+[root@ipa ~]# klist
+Ticket cache: KCM:0
+Default principal: admin@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/04/2026 01:29:01  12/05/2026 00:57:05  krbtgt/OTUS.LAN@OTUS.LAN
+[root@ipa ~]# 
+[root@ipa ~]# ipa user-add otus-user --first=Otus --last=User --password
+Password: 
+Enter Password again to verify: 
+----------------------
+Added user "otus-user"
+----------------------
+  User login: otus-user
+  First name: Otus
+  Last name: User
+  Full name: Otus User
+  Display name: Otus User
+  Initials: OU
+  Home directory: /home/otus-user
+  GECOS: Otus User
+  Login shell: /bin/sh
+  Principal name: otus-user@OTUS.LAN
+  Principal alias: otus-user@OTUS.LAN
+  User password expiration: 20261203222928Z
+  Email address: otus-user@otus.lan
+  UID: 789000003
+  GID: 789000003
+  Password: True
+  Member of groups: ipausers
+  Kerberos keys available: True
+[root@ipa ~]# 
+```
+2.  заходим на client1, получаем билет для пользователя otus-user (при первом заходе пользователя otus-user требуется сменить пароль) и заходим по SSH уже без пароля на client2 и на ipa сервер. Видно, что у разных пользователей root и vagrant на client1 разные кеши паролей, для получения билета для пользователя otus-user нужно делать kinit под каждым пользователем, с которого планируется заходить:
+
+```
+[admin_insta11@mv334 ldap_lab]$ vagrant ssh client1.otus.lan
+Last login: Wed Dec  2 18:29:41 2026 from 192.168.57.1
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ sudo -i
+[root@client1 ~]# 
+[root@client1 ~]# kinit otus-user
+Password for otus-user@OTUS.LAN: 
+Password expired.  You must change it now.
+Enter new password: 
+Enter it again: 
+[root@client1 ~]# 
+[root@client1 ~]# klist
+Ticket cache: KCM:0
+Default principal: otus-user@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/04/2026 01:32:28  12/05/2026 00:59:31  krbtgt/OTUS.LAN@OTUS.LAN
+[root@client1 ~]# 
+[root@client1 ~]# cat /etc/hosts
+127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4
+::1         localhost localhost.localdomain localhost6 localhost6.localdomain6
+192.168.57.10 ipa.otus.lan ipa
+192.168.57.11 client1.otus.lan client1
+192.168.57.12 client2.otus.lan client2
+[root@client1 ~]# 
+[root@client1 ~]# ssh otus-user@client2.otus.lan
+[otus-user@client2 ~]$ klist
+klist: Credentials cache 'KCM:789000003' not found
+[otus-user@client2 ~]$ 
+[otus-user@client2 ~]$ exit
+logout
+Connection to client2.otus.lan closed.
+[root@client1 ~]# 
+[root@client1 ~]# klist
+Ticket cache: KCM:0
+Default principal: otus-user@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/04/2026 01:32:28  12/05/2026 00:59:31  krbtgt/OTUS.LAN@OTUS.LAN
+12/04/2026 01:49:18  12/05/2026 00:59:31  host/client2.otus.lan@OTUS.LAN
+[root@client1 ~]# 
+[root@client1 ~]# 
+[root@client1 ~]# ssh otus-user@client2.otus.lan
+Last login: Fri Dec  4 01:49:22 2026 from 192.168.57.11
+[otus-user@client2 ~]$ 
+[otus-user@client2 ~]$ klist
+klist: Credentials cache 'KCM:789000003' not found
+[otus-user@client2 ~]$ 
+[otus-user@client2 ~]$ exit
+logout
+Connection to client2.otus.lan closed.
+[root@client1 ~]# exit
+logout
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ klist
+klist: Credentials cache 'KCM:1000' not found
+[vagrant@client1 ~]$  
+[vagrant@client1 ~]$ ssh otus-user@client2.otus.lan
+(otus-user@client2.otus.lan) Password: 
+^С
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ kinit otus-user
+Password for otus-user@OTUS.LAN: 
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ klist
+Ticket cache: KCM:1000
+Default principal: otus-user@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/04/2026 02:07:32  12/05/2026 01:33:07  krbtgt/OTUS.LAN@OTUS.LAN
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ ssh otus-user@client2.otus.lan
+Last login: Fri Dec  4 01:55:34 2026 from 192.168.57.11
+[otus-user@client2 ~]$ 
+[otus-user@client2 ~]$ exit
+logout
+Connection to client2.otus.lan closed.
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ klist
+Ticket cache: KCM:1000
+Default principal: otus-user@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/04/2026 02:07:32  12/05/2026 01:33:07  krbtgt/OTUS.LAN@OTUS.LAN
+12/04/2026 02:07:45  12/05/2026 01:33:07  host/client2.otus.lan@OTUS.LAN
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ ssh otus-user@ipa.otus.lan
+Could not chdir to home directory /home/otus-user: No such file or directory
+[otus-user@ipa /]$ 
+[otus-user@ipa /]$ exit
+logout
+Connection to ipa.otus.lan closed.
+[vagrant@client1 ~]$ 
+[vagrant@client1 ~]$ klist
+Ticket cache: KCM:1000
+Default principal: otus-user@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/04/2026 02:07:45  12/05/2026 01:33:07  host/client2.otus.lan@OTUS.LAN
+12/04/2026 02:07:32  12/05/2026 01:33:07  krbtgt/OTUS.LAN@OTUS.LAN
+12/04/2026 02:09:26  12/05/2026 01:33:07  host/ipa.otus.lan@OTUS.LAN
+[vagrant@client1 ~]$ 
+```
+
+# КОНЕЦ
+
+
+## Заметки по поводу LDAP
 
