@@ -2403,3 +2403,5 @@ Valid starting       Expires              Service principal
 
 ## Заметки по поводу LDAP
 
+TODO
+
