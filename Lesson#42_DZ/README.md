@@ -36,10 +36,11 @@
 Полная структура проекта приведена ниже:
 
 ```
-[admin_insta11@mv334 dynamicweb_lab]$ tree
+[admin_insta11@mv334 dynamicweb_lab]$ tree -a
 .
 ├── project
 │   ├── docker-compose.yml
+│   ├── .env
 │   ├── nginx-conf
 │   │   └── nginx.conf
 │   ├── node
@@ -234,6 +235,14 @@ networks:
 
 volumes:
   dbdata:
+[admin_insta11@mv334 dynamicweb_lab]$ cat project/.env
+# Переменные которые будут использоваться для создания и подключения БД
+DB_NAME=wordpress 
+DB_ROOT_PASSWORD=dbpassword 
+# Переменные необходимые python приложению
+MYSITE_SECRET_KEY=put_your_django_app_secret_key_here
+DEBUG=True
+[admin_insta11@mv334 dynamicweb_lab]$ 
 ```
 
 Конфигурация сервера Nginx:
@@ -668,6 +677,609 @@ root@DynamicWeb:~#
 
 
 
+## 2. Установка отдельными пакетами в ВМ
 
+#### 1.1 Структура проекта и перечень файлов
+
+Полная структура проекта приведена ниже:
+
+```
+[admin_insta11@mv334 dynamicweb_lab2]$ tree -a
+.
+├── project
+│   ├── .env
+│   ├── node
+│   │   └── test.js
+│   └── python
+│       ├── manage.py
+│       ├── mysite
+│       │   ├── settings.py
+│       │   ├── urls.py
+│       │   └── wsgi.py
+│       └── requirements.txt
+├── prov.yml
+└── Vagrantfile
+```
+
+Vagrantfile без изменений:
+
+```
+[admin_insta11@mv334 dynamicweb_lab2]$ cat Vagrantfile 
+BOX_NAME = ENV['VAGRANT_BOX'] || 'bento/ubuntu-20.04'
+
+Vagrant.configure(2) do |config|
+
+    config.vm.provision "ansible" do |ansible|
+       ansible.playbook = "prov.yml"
+     end
+  
+     config.vm.define "DynamicWeb" do |vmconfig| 
+      vmconfig.vm.box = BOX_NAME
+      vmconfig.vm.hostname = 'DynamicWeb'
+
+      vmconfig.vm.network "forwarded_port", guest: 8083, host: 8083
+      vmconfig.vm.network "forwarded_port", guest: 8081, host: 8081
+      vmconfig.vm.network "forwarded_port", guest: 8082, host: 8082
+      vmconfig.vm.provider "virtualbox" do |vbx|
+       vbx.memory = "2048"
+       vbx.cpus = "2"
+       vbx.customize ["modifyvm", :id, '--audio', 'none']
+      end
+     end
+  
+  end
+```
+
+Ansible playbook для провизионинга ВМ (файл конфигурации NNginx содержится внутри playbook):
+
+```
+[admin_insta11@mv334 dynamicweb_lab2]$ cat prov.yml 
+- name: Bare-metal stack (nginx + mysql + wordpress + django + node)
+  hosts: DynamicWeb
+  become: yes
+  gather_facts: true
+
+  vars:
+    wp_dir: /var/www/wordpress
+    django_dir: /opt/django
+    node_dir: /opt/node
+    project_dir: /home/vagrant/project
+
+  tasks:
+  # ---------- Базовые пакеты ----------
+  - name: Install base packages
+    apt:
+      name:
+        - nginx
+        - mysql-server
+        - python3-venv
+        - python3-pip
+        - python3-pymysql          # для модулей community.mysql
+        - software-properties-common
+        - curl
+        - unzip
+      state: present
+      update_cache: yes
+
+  - name: Add ondrej PHP PPA (PHP 7.4 для WordPress 5.1.1)
+    apt_repository:
+      repo: ppa:ondrej/php
+      state: present
+      update_cache: yes
+
+  - name: Install PHP 7.4 FPM and extensions
+    apt:
+      name:
+        - php7.4-fpm
+        - php7.4-mysql
+        - php7.4-curl
+        - php7.4-gd
+        - php7.4-mbstring
+        - php7.4-xml
+        - php7.4-zip
+      state: present
+
+  - name: Install Node.js 16 from NodeSource
+    shell: curl -fsSL https://deb.nodesource.com/setup_16.x | bash -
+    args:
+      creates: /etc/apt/sources.list.d/nodesource.list
+
+  - name: Install nodejs
+    apt:
+      name: nodejs
+      state: present
+
+  # ---------- MySQL ----------
+  - name: Create wordpress database
+    community.mysql.mysql_db:
+      name: wordpress
+      state: present
+      login_unix_socket: /var/run/mysqld/mysqld.sock
+
+  - name: Create wordpress db user
+    community.mysql.mysql_user:
+      name: wpuser
+      password: dbpassword
+      priv: 'wordpress.*:ALL'
+      state: present
+      login_unix_socket: /var/run/mysqld/mysqld.sock
+
+  # ---------- WordPress ----------
+  - name: Download WordPress 5.1.1
+    get_url:
+      url: https://wordpress.org/wordpress-5.1.1.tar.gz
+      dest: /tmp/wordpress-5.1.1.tar.gz
+
+  - name: Unpack WordPress
+    unarchive:
+      src: /tmp/wordpress-5.1.1.tar.gz
+      dest: /var/www/
+      remote_src: yes
+      creates: "{{ wp_dir }}/wp-settings.php"
+
+  - name: Make wp-config.php from sample
+    copy:
+      src: "{{ wp_dir }}/wp-config-sample.php"
+      dest: "{{ wp_dir }}/wp-config.php"
+      remote_src: yes
+      force: no
+
+  - name: Configure WordPress DB settings
+    lineinfile:
+      path: "{{ wp_dir }}/wp-config.php"
+      regexp: "^define\\(\\s*'{{ item.key }}'"
+      line: "define('{{ item.key }}', '{{ item.value }}');"
+    loop:
+      - { key: DB_NAME,     value: wordpress }
+      - { key: DB_USER,     value: wpuser }
+      - { key: DB_PASSWORD, value: dbpassword }
+      - { key: DB_HOST,     value: localhost }
+
+  - name: Set WordPress ownership
+    file:
+      path: "{{ wp_dir }}"
+      owner: www-data
+      group: www-data
+      recurse: yes
+
+  # ---------- Django ----------
+  - name: Copy django app
+    copy:
+      src: project/python/
+      dest: "{{ django_dir }}/"
+
+  - name: Create venv and install requirements
+    shell: |
+      python3 -m venv venv
+      ./venv/bin/pip install -r requirements.txt
+    args:
+      chdir: "{{ django_dir }}"
+      creates: "{{ django_dir }}/venv"
+
+  - name: Copy project
+    copy:
+      src: project
+      dest: /home/vagrant
+
+  - name: Copy .env file
+    copy:
+      src: project/.env
+      dest: "{{ project_dir }}/.env"
+      mode: 0600
+
+  - name: Run django migrations
+    shell: "set -a && . {{ project_dir }}/.env && set +a && ./venv/bin/python manage.py migrate --noinput"
+    args:
+      chdir: "{{ django_dir }}"
+
+  - name: Fix django app ownership      # иначе db.sqlite3 будет принадлежать root, а gunicorn работает от vagrant
+    file:
+      path: "{{ django_dir }}"
+      owner: vagrant
+      group: vagrant
+      recurse: yes
+
+  - name: Create gunicorn systemd unit
+    copy:
+      dest: /etc/systemd/system/gunicorn.service
+      content: |
+        [Unit]
+        Description=Django via gunicorn
+        After=network.target mysql.service
+
+        [Service]
+        User=vagrant
+        WorkingDirectory={{ django_dir }}
+        EnvironmentFile={{ project_dir }}/.env
+        ExecStart={{ django_dir }}/venv/bin/gunicorn --workers=2 --bind=127.0.0.1:8000 mysite.wsgi:application
+        Restart=always
+
+        [Install]
+        WantedBy=multi-user.target
+
+  # ---------- Node ----------
+  - name: Copy node app
+    copy:
+      src: project/node/
+      dest: "{{ node_dir }}/"
+
+  - name: Create node systemd unit
+    copy:
+      dest: /etc/systemd/system/nodeapp.service
+      content: |
+        [Unit]
+        Description=Node.js test server
+        After=network.target
+
+        [Service]
+        User=vagrant
+        WorkingDirectory={{ node_dir }}
+        ExecStart=/usr/bin/node test.js
+        Restart=always
+
+        [Install]
+        WantedBy=multi-user.target
+
+  # ---------- nginx ----------
+  - name: Deploy nginx config
+    copy:
+      dest: /etc/nginx/conf.d/apps.conf
+      content: |
+        server {
+            listen 8083;
+            listen [::]:8083;
+            server_name localhost;
+            index index.php index.html index.htm;
+            root {{ wp_dir }};
+
+            location / {
+                try_files $uri $uri/ /index.php$is_args$args;
+            }
+
+            location ~ \.php$ {
+                try_files $uri =404;
+                fastcgi_split_path_info ^(.+\.php)(/.+)$;
+                fastcgi_pass unix:/run/php/php7.4-fpm.sock;
+                fastcgi_index index.php;
+                include fastcgi_params;
+                fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+                fastcgi_param PATH_INFO $fastcgi_path_info;
+            }
+        }
+
+        server {
+            listen 8081;
+            listen [::]:8081;
+            server_name localhost;
+            location / {
+                proxy_pass http://127.0.0.1:8000;
+                proxy_http_version 1.1;
+                proxy_set_header Host localhost;   # DEBUG=True и пустой ALLOWED_HOSTS: $host с IP хоста дал бы DisallowedHost
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            }
+        }
+
+        server {
+            listen 8082;
+            listen [::]:8082;
+            server_name localhost;
+            location / {
+                proxy_pass http://127.0.0.1:3000;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            }
+        }
+
+  # ---------- Запуск ----------
+  - name: Enable and start services
+    systemd:
+      name: "{{ item }}"
+      state: restarted
+      enabled: yes
+      daemon_reload: yes
+    loop:
+      - mysql
+      - php7.4-fpm
+      - gunicorn
+      - nodeapp
+      - nginx
+[admin_insta11@mv334 dynamicweb_lab2]$
+```
+
+Остальные файлы без изменений:
+
+```
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/.env
+# Переменные которые будут использоваться для создания и подключения БД
+DB_NAME=wordpress 
+DB_ROOT_PASSWORD=dbpassword 
+# Переменные необходимые python приложению
+MYSITE_SECRET_KEY=put_your_django_app_secret_key_here
+DEBUG=True
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/node/test.js 
+const http = require('http');
+const hostname = '0.0.0.0';
+const port = 3000;
+
+const server = http.createServer((req, res) => {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/plain');
+  res.end('Hello from node js server');
+});
+
+server.listen(port, hostname, () => {
+  console.log(`Server running at http://${hostname}:${port}/`);
+});
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/python/manage.py 
+#!/usr/bin/env python
+"""Django's command-line utility for administrative tasks."""
+import os
+import sys
+
+def main():
+    """Run administrative tasks."""
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')
+    try:
+        from django.core.management import execute_from_command_line
+    except ImportError as exc:
+        raise ImportError(
+            "Couldn't import Django. Are you sure it's installed and "
+            "available on your PYTHONPATH environment variable? Did you "
+            "forget to activate a virtual environment?"
+        ) from exc
+    execute_from_command_line(sys.argv)
+
+if __name__ == '__main__':
+    main()
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/python/requirements.txt 
+Django==3.1
+gunicorn==20.0.4
+pytz==2020.1
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/python/mysite/wsgi.py 
+import os
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')
+application = get_wsgi_application()
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/python/mysite/urls.py 
+from django.contrib import admin
+from django.urls import path
+
+urlpatterns = [
+    path('admin/', admin.site.urls),
+]
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+[admin_insta11@mv334 dynamicweb_lab2]$ cat project/python/mysite/settings.py 
+import os
+import ast
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve(strict=True).parent.parent
+SECRET_KEY = os.getenv('MYSITE_SECRET_KEY', '')
+DEBUG = ast.literal_eval(os.getenv('DEBUG', 'True'))
+ALLOWED_HOSTS = []
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+]
+
+MIDDLEWARE = [
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+]
+
+ROOT_URLCONF = 'mysite.urls'
+
+TEMPLATES = [
+    {
+        'BACKEND': 'django.template.backends.django.DjangoTemplates',
+        'DIRS': [],
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'context_processors': [
+                'django.template.context_processors.debug',
+                'django.template.context_processors.request',
+                'django.contrib.auth.context_processors.auth',
+                'django.contrib.messages.context_processors.messages',
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = 'mysite.wsgi.application'
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    }
+}
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+    },
+    {
+        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+    },
+    {
+        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+    },
+    {
+        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+    },
+]
+LANGUAGE_CODE = 'en-us'
+TIME_ZONE = 'UTC'
+USE_I18N = True
+USE_L10N = True
+USE_TZ = True
+STATIC_URL = '/static/'
+[admin_insta11@mv334 dynamicweb_lab2]$ 
+```
+
+После запуска ВМ создаётся и конфигурируется:
+
+```
+[admin_insta11@mv334 dynamicweb_lab2]$ VAGRANT_BOX=ubuntu-22.04-virtualbox vagrant up
+Bringing machine 'DynamicWeb' up with 'virtualbox' provider...
+==> DynamicWeb: Importing base box 'ubuntu-22.04-virtualbox'...
+==> DynamicWeb: Matching MAC address for NAT networking...
+==> DynamicWeb: Setting the name of the VM: dynamicweb_lab2_DynamicWeb_1797171645614_84034
+==> DynamicWeb: Clearing any previously set network interfaces...
+==> DynamicWeb: Preparing network interfaces based on configuration...
+    DynamicWeb: Adapter 1: nat
+==> DynamicWeb: Forwarding ports...
+    DynamicWeb: 8083 (guest) => 8083 (host) (adapter 1)
+    DynamicWeb: 8081 (guest) => 8081 (host) (adapter 1)
+    DynamicWeb: 8082 (guest) => 8082 (host) (adapter 1)
+    DynamicWeb: 22 (guest) => 2222 (host) (adapter 1)
+==> DynamicWeb: Running 'pre-boot' VM customizations...
+==> DynamicWeb: Booting VM...
+==> DynamicWeb: Waiting for machine to boot. This may take a few minutes...
+    DynamicWeb: SSH address: 127.0.0.1:2222
+    DynamicWeb: SSH username: vagrant
+    DynamicWeb: SSH auth method: private key
+    DynamicWeb: Warning: Connection reset. Retrying...
+    DynamicWeb: 
+    DynamicWeb: Vagrant insecure key detected. Vagrant will automatically replace
+    DynamicWeb: this with a newly generated keypair for better security.
+    DynamicWeb: 
+    DynamicWeb: Inserting generated public key within guest...
+    DynamicWeb: Removing insecure key from the guest if it's present...
+    DynamicWeb: Key inserted! Disconnecting and reconnecting using new SSH key...
+==> DynamicWeb: Machine booted and ready!
+==> DynamicWeb: Checking for guest additions in VM...
+    DynamicWeb: The guest additions on this VM do not match the installed version of
+    DynamicWeb: VirtualBox! In most cases this is fine, but in rare cases it can
+    DynamicWeb: prevent things such as shared folders from working properly. If you see
+    DynamicWeb: shared folder errors, please make sure the guest additions within the
+    DynamicWeb: virtual machine match the version of VirtualBox you have installed on
+    DynamicWeb: your host and reload your VM.
+    DynamicWeb: 
+    DynamicWeb: Guest Additions Version: 7.2.4
+    DynamicWeb: VirtualBox Version: 7.1
+==> DynamicWeb: Setting hostname...
+==> DynamicWeb: Mounting shared folders...
+    DynamicWeb: /home/admin_insta11/dynamicweb_lab2 => /vagrant
+==> DynamicWeb: Running provisioner: ansible...
+    DynamicWeb: Running ansible-playbook...
+
+PLAY [Bare-metal stack (nginx + mysql + wordpress + django + node)] ************
+
+TASK [Gathering Facts] *********************************************************
+ok: [DynamicWeb]
+
+TASK [Install base packages] ***************************************************
+changed: [DynamicWeb]
+
+TASK [Add ondrej PHP PPA (PHP 7.4 для WordPress 5.1.1)] ************************
+changed: [DynamicWeb]
+
+TASK [Install PHP 7.4 FPM and extensions] **************************************
+changed: [DynamicWeb]
+
+TASK [Install Node.js 16 from NodeSource] **************************************
+changed: [DynamicWeb]
+
+TASK [Install nodejs] **********************************************************
+changed: [DynamicWeb]
+
+TASK [Create wordpress database] ***********************************************
+changed: [DynamicWeb]
+
+TASK [Create wordpress db user] ************************************************
+changed: [DynamicWeb]
+
+TASK [Download WordPress 5.1.1] ************************************************
+changed: [DynamicWeb]
+
+TASK [Unpack WordPress] ********************************************************
+changed: [DynamicWeb]
+
+TASK [Make wp-config.php from sample] ******************************************
+changed: [DynamicWeb]
+
+TASK [Configure WordPress DB settings] *****************************************
+changed: [DynamicWeb] => (item={'key': 'DB_NAME', 'value': 'wordpress'})
+changed: [DynamicWeb] => (item={'key': 'DB_USER', 'value': 'wpuser'})
+changed: [DynamicWeb] => (item={'key': 'DB_PASSWORD', 'value': 'dbpassword'})
+changed: [DynamicWeb] => (item={'key': 'DB_HOST', 'value': 'localhost'})
+
+TASK [Set WordPress ownership] *************************************************
+changed: [DynamicWeb]
+
+TASK [Copy django app] *********************************************************
+changed: [DynamicWeb]
+
+TASK [Create venv and install requirements] ************************************
+changed: [DynamicWeb]
+
+TASK [Copy project] ************************************************************
+changed: [DynamicWeb]
+
+TASK [Copy .env file] **********************************************************
+changed: [DynamicWeb]
+
+TASK [Run django migrations] ***************************************************
+changed: [DynamicWeb]
+
+TASK [Fix django app ownership] ************************************************
+changed: [DynamicWeb]
+
+TASK [Create gunicorn systemd unit] ********************************************
+changed: [DynamicWeb]
+
+TASK [Copy node app] ***********************************************************
+changed: [DynamicWeb]
+
+TASK [Create node systemd unit] ************************************************
+changed: [DynamicWeb]
+
+TASK [Deploy nginx config] *****************************************************
+changed: [DynamicWeb]
+
+TASK [Enable and start services] ***********************************************
+changed: [DynamicWeb] => (item=mysql)
+changed: [DynamicWeb] => (item=php7.4-fpm)
+changed: [DynamicWeb] => (item=gunicorn)
+changed: [DynamicWeb] => (item=nodeapp)
+changed: [DynamicWeb] => (item=nginx)
+
+PLAY RECAP *********************************************************************
+DynamicWeb                 : ok=24   changed=23   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[admin_insta11@mv334 dynamicweb_lab2]$
+
+```
+
+После запуска ВМ с хоста также доступны все три сконфигурированных серверных страницы, проксируемые через общий сервер Nginx:
+
+1) Django:
+
+<img width="1283" height="911" alt="изображение" src="https://github.com/user-attachments/assets/e71ac3f8-011d-4265-b927-860cbda7058d" />
+
+2) Node.js:
+
+<img width="1281" height="915" alt="изображение" src="https://github.com/user-attachments/assets/5a79402e-e098-4841-9fb2-6ec474ee1092" />
+
+3) Wordpress:
+
+<img width="1279" height="919" alt="изображение" src="https://github.com/user-attachments/assets/cf0416ae-6987-46e8-822b-aad6585aac18" />
 
 
