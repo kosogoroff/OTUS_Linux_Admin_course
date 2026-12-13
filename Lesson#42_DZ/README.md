@@ -37,7 +37,7 @@ https://github.com/kosogoroff/dynamicweb_lab.git
 
 2. на хостовой ВМ в системе отдельными пакетами через конфиги в /etc. Репозиторий данного варианта выложен по ссылке:
 
-https://github.com/kosogoroff/dynamicweb_lab.git
+https://github.com/kosogoroff/dynamicweb_lab2.git
 
 
 ## 1. Установка Docker контейнерами по методичке
