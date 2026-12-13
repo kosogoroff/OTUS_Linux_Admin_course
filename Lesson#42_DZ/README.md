@@ -29,6 +29,17 @@
 
 # Решение
 
+Лабораторная работа выполнена двумя способами:
+
+1. деплой контейнерами через docker-compose. Репозиторий данного варианта выложен по ссылке:
+
+https://github.com/kosogoroff/dynamicweb_lab.git
+
+2. на хостовой ВМ в системе отдельными пакетами через конфиги в /etc. Репозиторий данного варианта выложен по ссылке:
+
+https://github.com/kosogoroff/dynamicweb_lab.git
+
+
 ## 1. Установка Docker контейнерами по методичке
 
 #### 1.1 Структура проекта и перечень файлов
@@ -63,7 +74,7 @@ Vagrantfile для создания ВМ:
 
 ```
 admin_insta11@mv334 dynamicweb_lab]$ cat Vagrantfile 
-BOX_NAME = ENV['VAGRANT_BOX'] || 'bento/ubuntu-20.04'
+BOX_NAME = ENV['VAGRANT_BOX'] || 'bento/ubuntu-22.04'
 
 Vagrant.configure(2) do |config|
 
@@ -705,7 +716,7 @@ Vagrantfile без изменений:
 
 ```
 [admin_insta11@mv334 dynamicweb_lab2]$ cat Vagrantfile 
-BOX_NAME = ENV['VAGRANT_BOX'] || 'bento/ubuntu-20.04'
+BOX_NAME = ENV['VAGRANT_BOX'] || 'bento/ubuntu-22.04'
 
 Vagrant.configure(2) do |config|
 
