@@ -466,6 +466,31 @@ Dec 19 12:38:13 master systemd[1]: Started MySQL Server.
 Dec 19 12:38:08 master systemd[1]: Starting MySQL Server...
 Dec 19 12:38:13 master systemd[1]: Started MySQL Server.
 [root@master ~]# 
+[root@master ~]# cat /var/log/mysqld.log | grep 'root@localhost:'
+2026-12-19T12:23:00.433608Z 6 [Note] [MY-010454] [Server] A temporary password is generated for root@localhost: ;=BmylC7#dtP
+[root@master ~]# 
+[root@master ~]# mysql -uroot -p';=BmylC7#dtP'
+mysql: [Warning] Using a password on the command line interface can be insecure.
+Welcome to the MySQL monitor.  Commands end with ; or \g.
+Your MySQL connection id is 10
+Server version: 9.7.4-4
+
+Copyright (c) 2009-2026 Percona LLC and/or its affiliates
+Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+
+Oracle is a registered trademark of Oracle Corporation and/or its
+affiliates. Other names may be trademarks of their respective
+owners.
+
+Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
+
+mysql> 
+mysql> ALTER USER USER() IDENTIFIED BY 'Otus#1234';
+Query OK, 0 rows affected (0.094 sec)
+
+mysql> exit
+Bye
+[root@master ~]#
 [root@master ~]# mysql -uroot -p'Otus#1234'
 mysql: [Warning] Using a password on the command line interface can be insecure.
 Welcome to the MySQL monitor.  Commands end with ; or \g.
@@ -567,6 +592,14 @@ mysql>
 mysql> GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';
 Query OK, 0 rows affected (0.011 sec)
 
+mysql> GRANT REPLICATION CLIENT ON *.* TO 'repl'@'%';
+Query OK, 0 rows affected (0.321 sec)
+
+mysql> FLUSH PRIVILEGES;
+Query OK, 0 rows affected, 1 warning (0.063 sec)
+
+mysql> 
+
 mysql> exit
 Bye
 [root@master ~]#
@@ -577,6 +610,19 @@ Warning: A partial dump from a server that has GTIDs will by default include the
 [root@master ~]# cp master.sql /vagrant/
 [root@master ~]# 
 ```
+
+**Примечание:** также пользователю repl дополнительно выдана привилегия REPLICATION CLIENT. 
+Чтобы IO-поток реплики подключился и начал читать бинлог, нужен только REPLICATION SLAVE — он у вас был с самого начала. Сама репликация бы заработала и без REPLICATION CLIENT.
+
+##### Зачем тогда REPLICATION CLIENT
+
+Это привилегия для наблюдения, а не для транспорта: она разрешает команды типа SHOW BINARY LOG STATUS, SHOW BINARY LOGS, SHOW PRIVILEGES-класса для статуса бинлогов — то есть «клиентские» просмотры журналов. Плюс её требуют некоторые утилиты мониторинга (percona toolkit, mysqlbinlog в некоторых режимах) и команды просмотра статуса.
+
+Рекомендация давать оба права — устоявшаяся практика, и вот почему: почти любая реальная эксплуатация реплики — это диагностика. Если понадобится SHOW REPLICA STATUS (его, кстати, разрешает как раз REPLICATION SLAVE), просмотр бинлогов при разборе расхождений, проверки утилитами бэкапов и мониторинга. Репликационный пользователь без REPLICATION CLIENT будет постоянно спотыкаться на административных командах — а дополнительный риск минимален: обе привилегии позволяют только читать журнал и подключаться, данных на мастере они не открывают.
+
+**Итог:** для лабораторной можно жить с обоими — это удобнее. А с точки зрения «минимально необходимого» — достаточно одного REPLICATION SLAVE.
+
+
 
 3. Устанавливаем копию БД на Slave Percona server:
 
@@ -664,3 +710,22 @@ replicate-ignore-table=bet.events_on_demand
 replicate-ignore-table=bet.v_same_event
 ```
 
+Перед включением репликации проверяем доступность Master сервера с реплики с пользователем repl :
+
+```
+[root@slave ~]# mysql -h 192.168.56.150 -P 3306 -u repl -p -e "SELECT NOW(); SHOW BINARY LOG STATUS;"
+Enter password: 
++---------------------+
+| NOW()               |
++---------------------+
+| 2026-12-19 16:27:30 |
++---------------------+
++------------------+----------+--------------+------------------+-------------------------------------------+
+| File             | Position | Binlog_Do_DB | Binlog_Ignore_DB | Executed_Gtid_Set                         |
++------------------+----------+--------------+------------------+-------------------------------------------+
+| mysql-bin.000002 |      546 |              |                  | eba69611-fba6-11f1-bde4-080027d8a108:1-41 |
++------------------+----------+--------------+------------------+-------------------------------------------+
+[root@slave ~]#
+```
+
+**Примечание:** выполнение команды 'SHOW BINARY LOG STATUS;' обеспечивает ранее выданная дополнительная привилегия REPLICATION CLIENT
