@@ -577,3 +577,90 @@ Warning: A partial dump from a server that has GTIDs will by default include the
 [root@master ~]# cp master.sql /vagrant/
 [root@master ~]# 
 ```
+
+3. Устанавливаем копию БД на Slave Percona server:
+
+
+```
+[root@slave ~]# mysql -uroot -p'Otus#1234'
+mysql: [Warning] Using a password on the command line interface can be insecure.
+Welcome to the MySQL monitor.  Commands end with ; or \g.
+Your MySQL connection id is 11
+Server version: 9.7.4-4 Percona Server (GPL), Release 4, Revision 931a1775
+
+Copyright (c) 2009-2026 Percona LLC and/or its affiliates
+Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+
+Oracle is a registered trademark of Oracle Corporation and/or its
+affiliates. Other names may be trademarks of their respective
+owners.
+
+Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
+
+mysql> show databases;
++--------------------+
+| Database           |
++--------------------+
+| information_schema |
+| mysql              |
+| performance_schema |
+| sys                |
++--------------------+
+4 rows in set (0.279 sec)
+
+mysql> 
+mysql> SOURCE /vagrant/master.sql
+Query OK, 0 rows affected (0.000 sec)
+
+Query OK, 0 rows affected (0.001 sec)
+
+Query OK, 0 rows affected (0.000 sec)
+<...>
+mysql> show databases;
++--------------------+
+| Database           |
++--------------------+
+| bet                |
+| information_schema |
+| mysql              |
+| performance_schema |
+| sys                |
++--------------------+
+5 rows in set (0.514 sec)
+
+mysql> 
+mysql> use bet;
+Database changed
+mysql> show tables;
++---------------+
+| Tables_in_bet |
++---------------+
+| bookmaker     |
+| competition   |
+| market        |
+| odds          |
+| outcome       |
++---------------+
+5 rows in set (0.229 sec)
+
+mysql>  
+mysql> SELECT @@server_id;
++-------------+
+| @@server_id |
++-------------+
+|           2 |
++-------------+
+1 row in set (0.731 sec)
+
+mysql> 
+```
+
+4. Включаем и проверяем репликацию
+
+Раскомментируем на Slave server в файле /etc/my.cnf.d/05-binlog.cnf строки:
+
+```
+replicate-ignore-table=bet.events_on_demand
+replicate-ignore-table=bet.v_same_event
+```
+
