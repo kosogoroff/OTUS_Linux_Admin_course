@@ -20,9 +20,9 @@
 ```
 | bookmaker          |
 | competition        |
- market              |
+| market             |
 | odds               |
-| outcome
+| outcome            |
 ```
 
 Настроить GTID репликацию
@@ -391,4 +391,189 @@ Complete!
 [root@master ~]# 
 ```
 
+2. Конфигурируем и запускаем Percona server, загружаем в него базу данных
 
+Копируем на сервер файлы конфигурации:
+
+```
+[root@master ~]# cp /vagrant/conf/conf.d/* /etc/my.cnf.d/
+[root@master ~]# 
+[root@master ~]# ll /etc/my.cnf.d/
+total 20
+-rw-r--r--. 1 root root 207 Dec 19 12:21 01-base.cnf
+-rw-r--r--. 1 root root  48 Dec 19 12:21 02-max-connections.cnf
+-rw-r--r--. 1 root root 487 Dec 19 12:21 03-performance.cnf
+-rw-r--r--. 1 root root  66 Dec 19 12:21 04-slow-query.cnf
+-rw-r--r--. 1 root root 385 Dec 19 12:21 05-binlog.cnf
+[root@master ~]# 
+```
+
+**Примечание:** для корректного старта сервера пришлось закомментировать следующие параметры, являющиеся неправильными в современной версии Percona server:
+
+```
+/etc/my.cnf.d/03-performance.cnf:query-cache-limit = 64M
+/etc/my.cnf.d/03-performance.cnf:query-cache-size = 1024M
+/etc/my.cnf.d/05-binlog.cnf:expire-logs-days = 7
+```
+
+Также для подключения всех подготовленных конфигураций в директории /etc/my.cnf.d/ в конец файла /etc/my.cnf была добавлена директива
+
+```
+!includedir /etc/my.cnf.d/
+```
+
+После этого сервер успешно стартовал, в него загружена база данных bet, создан пользователь repl с правами для репликации. 
+Затем снята копия базы данных bet с мастера за исключением таблиц bet.events_on_demand и bet.v_same_event , репликация которых не планируется:
+
+```
+[root@master ~]# systemctl restart mysql
+[root@master ~]# 
+[root@master ~]# systemctl status mysql
+● mysqld.service - MySQL Server
+     Loaded: loaded (/usr/lib/systemd/system/mysqld.service; enabled; preset: disabled)
+     Active: active (running) since Sat 2026-12-19 12:38:13 UTC; 12s ago
+       Docs: man:mysqld(8)
+             http://dev.mysql.com/doc/refman/en/using-systemd.html
+    Process: 21202 ExecStartPre=/usr/bin/mysqld_pre_systemd (code=exited, status=0/SUCCESS)
+   Main PID: 21231 (mysqld)
+     Status: "Server is operational"
+      Tasks: 37 (limit: 5464)
+     Memory: 586.2M (peak: 590.6M)
+        CPU: 1.605s
+     CGroup: /system.slice/mysqld.service
+             └─21231 /usr/sbin/mysqld
+
+Dec 19 12:38:08 master systemd[1]: Starting MySQL Server...
+Dec 19 12:38:13 master systemd[1]: Started MySQL Server.
+[root@master ~]# 
+[root@master ~]# systemctl enable mysqld
+[root@master ~]# 
+[root@master ~]# 
+[root@master ~]# systemctl status mysql
+● mysqld.service - MySQL Server
+     Loaded: loaded (/usr/lib/systemd/system/mysqld.service; enabled; preset: disabled)
+     Active: active (running) since Sat 2026-12-19 12:38:13 UTC; 54s ago
+       Docs: man:mysqld(8)
+             http://dev.mysql.com/doc/refman/en/using-systemd.html
+   Main PID: 21231 (mysqld)
+     Status: "Server is operational"
+      Tasks: 37 (limit: 5464)
+     Memory: 589.1M (peak: 591.1M)
+        CPU: 1.812s
+     CGroup: /system.slice/mysqld.service
+             └─21231 /usr/sbin/mysqld
+
+Dec 19 12:38:08 master systemd[1]: Starting MySQL Server...
+Dec 19 12:38:13 master systemd[1]: Started MySQL Server.
+[root@master ~]# 
+[root@master ~]# mysql -uroot -p'Otus#1234'
+mysql: [Warning] Using a password on the command line interface can be insecure.
+Welcome to the MySQL monitor.  Commands end with ; or \g.
+Your MySQL connection id is 10
+Server version: 9.7.4-4 Percona Server (GPL), Release 4, Revision 931a1775
+
+Copyright (c) 2009-2026 Percona LLC and/or its affiliates
+Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+
+Oracle is a registered trademark of Oracle Corporation and/or its
+affiliates. Other names may be trademarks of their respective
+owners.
+
+Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
+
+mysql> SELECT @@server_id;
++-------------+
+| @@server_id |
++-------------+
+|           1 |
++-------------+
+1 row in set (0.001 sec)
+
+mysql> 
+mysql> SHOW VARIABLES LIKE 'gtid_mode';
++---------------+-------+
+| Variable_name | Value |
++---------------+-------+
+| gtid_mode     | ON    |
++---------------+-------+
+1 row in set (0.080 sec)
+
+mysql> 
+mysql> show binary log status;
++---------------+----------+--------------+------------------+----------------------------------------+
+| File          | Position | Binlog_Do_DB | Binlog_Ignore_DB | Executed_Gtid_Set                      |
++---------------+----------+--------------+------------------+----------------------------------------+
+| binlog.000002 |      198 |              |                  | eba69611-fba6-11f1-bde4-080027d8a108:1 |
++---------------+----------+--------------+------------------+----------------------------------------+
+1 row in set (0.001 sec)
+
+mysql> 
+mysql> CREATE DATABASE bet;
+Query OK, 1 row affected (0.063 sec)
+
+mysql> exit
+Bye
+[root@master ~]# mysql -uroot -p -D bet < /vagrant/bet.dmp
+Enter password: 
+[root@master ~]# 
+[root@master ~]# mysql -uroot -p
+Enter password: 
+Welcome to the MySQL monitor.  Commands end with ; or \g.
+Your MySQL connection id is 12
+Server version: 9.7.4-4 Percona Server (GPL), Release 4, Revision 931a1775
+
+Copyright (c) 2009-2026 Percona LLC and/or its affiliates
+Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+
+Oracle is a registered trademark of Oracle Corporation and/or its
+affiliates. Other names may be trademarks of their respective
+owners.
+
+Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
+
+mysql> use bet;
+Reading table information for completion of table and column names
+You can turn off this feature to get a quicker startup with -A
+
+Database changed
+mysql> 
+mysql> show tables;
++------------------+
+| Tables_in_bet    |
++------------------+
+| bookmaker        |
+| competition      |
+| events_on_demand |
+| market           |
+| odds             |
+| outcome          |
+| v_same_event     |
++------------------+
+7 rows in set (0.004 sec)
+
+mysql> 
+mysql> CREATE USER 'repl'@'%' IDENTIFIED BY '!OtusLinux2018';
+Query OK, 0 rows affected (0.094 sec)
+
+mysql> SELECT user,host FROM mysql.user where user='repl';
++------+------+
+| user | host |
++------+------+
+| repl | %    |
++------+------+
+1 row in set (0.002 sec)
+
+mysql> 
+mysql> GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';
+Query OK, 0 rows affected (0.011 sec)
+
+mysql> exit
+Bye
+[root@master ~]#
+[root@master ~]# mysqldump --all-databases --triggers --routines --ignore-table=bet.events_on_demand --ignore-table=bet.v_same_event -uroot -p > master.sql
+Enter password: 
+Warning: A partial dump from a server that has GTIDs will by default include the GTIDs of all transactions, even those that changed suppressed parts of the database. If you don't want to restore GTIDs, pass --set-gtid-purged=OFF. To make a complete dump, pass --all-databases --triggers --routines --events. 
+[root@master ~]# 
+[root@master ~]# cp master.sql /vagrant/
+[root@master ~]# 
+```
