@@ -612,13 +612,25 @@ Warning: A partial dump from a server that has GTIDs will by default include the
 ```
 
 **Примечание:** также пользователю repl дополнительно выдана привилегия REPLICATION CLIENT. 
-Чтобы IO-поток реплики подключился и начал читать бинлог, нужен только REPLICATION SLAVE — он у вас был с самого начала. Сама репликация бы заработала и без REPLICATION CLIENT.
+Чтобы IO-поток реплики подключился и начал читать бинлог, нужен только REPLICATION SLAVE — он был с самого начала. Сама репликация бы заработала и без REPLICATION CLIENT:
 
-##### Зачем тогда REPLICATION CLIENT
+```
+[root@slave ~]# mysql -h 192.168.56.150 -P 3306 -u repl -p -e "SELECT NOW(); SHOW BINARY LOG STATUS;"
+Enter password: 
++---------------------+
+| NOW()               |
++---------------------+
+| 2026-12-19 16:19:32 |
++---------------------+
+ERROR 1227 (42000) at line 1: Access denied; you need (at least one of) the SUPER, REPLICATION CLIENT privilege(s) for this operation
+[root@slave ~]# 
+```
+
+##### Зачем тогда привилегия REPLICATION CLIENT
 
 Это привилегия для наблюдения, а не для транспорта: она разрешает команды типа SHOW BINARY LOG STATUS, SHOW BINARY LOGS, SHOW PRIVILEGES-класса для статуса бинлогов — то есть «клиентские» просмотры журналов. Плюс её требуют некоторые утилиты мониторинга (percona toolkit, mysqlbinlog в некоторых режимах) и команды просмотра статуса.
 
-Рекомендация давать оба права — устоявшаяся практика, и вот почему: почти любая реальная эксплуатация реплики — это диагностика. Если понадобится SHOW REPLICA STATUS (его, кстати, разрешает как раз REPLICATION SLAVE), просмотр бинлогов при разборе расхождений, проверки утилитами бэкапов и мониторинга. Репликационный пользователь без REPLICATION CLIENT будет постоянно спотыкаться на административных командах — а дополнительный риск минимален: обе привилегии позволяют только читать журнал и подключаться, данных на мастере они не открывают.
+Рекомендация давать оба права — устоявшаяся практика: почти любая реальная эксплуатация реплики — это диагностика. Если понадобится SHOW REPLICA STATUS (его, кстати, разрешает как раз REPLICATION SLAVE), просмотр бинлогов при разборе расхождений, проверки утилитами бэкапов и мониторинга. Репликационный пользователь без REPLICATION CLIENT будет постоянно спотыкаться на административных командах — а дополнительный риск минимален: обе привилегии позволяют только читать журнал и подключаться, данных на мастере они не открывают.
 
 **Итог:** для лабораторной можно жить с обоими — это удобнее. А с точки зрения «минимально необходимого» — достаточно одного REPLICATION SLAVE.
 
@@ -728,4 +740,337 @@ Enter password:
 [root@slave ~]#
 ```
 
-**Примечание:** выполнение команды 'SHOW BINARY LOG STATUS;' обеспечивает ранее выданная дополнительная привилегия REPLICATION CLIENT
+**Примечание:** выполнение команды 'SHOW BINARY LOG STATUS;' обеспечивает ранее выданная дополнительная привилегия REPLICATION CLIENT пользователю repl.
+
+
+Непосредственно включаем репликацию:
+
+```
+[root@slave ~]# mysql -uroot -p'Otus#1234'
+mysql: [Warning] Using a password on the command line interface can be insecure.
+Welcome to the MySQL monitor.  Commands end with ; or \g.
+Your MySQL connection id is 18
+Server version: 9.7.4-4 Percona Server (GPL), Release 4, Revision 931a1775
+
+Copyright (c) 2009-2026 Percona LLC and/or its affiliates
+Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+
+Oracle is a registered trademark of Oracle Corporation and/or its
+affiliates. Other names may be trademarks of their respective
+owners.
+
+Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
+
+mysql> 
+mysql> STOP REPLICA;
+Query OK, 0 rows affected, 1 warning (0.001 sec)
+
+mysql> 
+mysql> CHANGE REPLICATION SOURCE TO
+    ->   SOURCE_HOST = "192.168.56.150",
+    ->   SOURCE_PORT = 3306,
+    ->   SOURCE_USER = "repl",
+    ->   SOURCE_PASSWORD = "!OtusLinux2018",
+    ->   SOURCE_AUTO_POSITION = 1,
+    ->   GET_SOURCE_PUBLIC_KEY = 1;
+Query OK, 0 rows affected, 2 warnings (0.150 sec)
+
+mysql> START REPLICA;
+Query OK, 0 rows affected (0.123 sec)
+
+mysql> 
+mysql> SHOW REPLICA STATUS\G
+*************************** 1. row ***************************
+             Replica_IO_State: Waiting for source to send event
+                  Source_Host: 192.168.56.150
+                  Source_User: repl
+                  Source_Port: 3306
+                Connect_Retry: 60
+              Source_Log_File: mysql-bin.000004
+          Read_Source_Log_Pos: 198
+               Relay_Log_File: slave-relay-bin.000004
+                Relay_Log_Pos: 415
+        Relay_Source_Log_File: mysql-bin.000004
+           Replica_IO_Running: Yes
+          Replica_SQL_Running: Yes
+              Replicate_Do_DB: 
+          Replicate_Ignore_DB: 
+           Replicate_Do_Table: 
+       Replicate_Ignore_Table: bet.events_on_demand,bet.v_same_event
+      Replicate_Wild_Do_Table: 
+  Replicate_Wild_Ignore_Table: 
+                   Last_Errno: 0
+                   Last_Error: 
+                 Skip_Counter: 0
+          Exec_Source_Log_Pos: 198
+              Relay_Log_Space: 883
+              Until_Condition: None
+               Until_Log_File: 
+                Until_Log_Pos: 0
+           Source_SSL_Allowed: Yes
+           Source_SSL_CA_File: 
+           Source_SSL_CA_Path: 
+              Source_SSL_Cert: 
+            Source_SSL_Cipher: 
+               Source_SSL_Key: 
+        Seconds_Behind_Source: 0
+Source_SSL_Verify_Server_Cert: No
+                Last_IO_Errno: 0
+                Last_IO_Error: 
+               Last_SQL_Errno: 0
+               Last_SQL_Error: 
+  Replicate_Ignore_Server_Ids: 
+             Source_Server_Id: 1
+                  Source_UUID: eba69611-fba6-11f1-bde4-080027d8a108
+             Source_Info_File: mysql.slave_master_info
+                    SQL_Delay: 0
+          SQL_Remaining_Delay: NULL
+    Replica_SQL_Running_State: Replica has read all relay log; waiting for more updates
+           Source_Retry_Count: 10
+                  Source_Bind: 
+      Last_IO_Error_Timestamp: 
+     Last_SQL_Error_Timestamp: 
+               Source_SSL_Crl: 
+           Source_SSL_Crlpath: 
+           Retrieved_Gtid_Set: eba69611-fba6-11f1-bde4-080027d8a108:40-41
+            Executed_Gtid_Set: b7d3fdd9-fbc3-11f1-b347-080027d8a108:1-40,
+eba69611-fba6-11f1-bde4-080027d8a108:1-41
+                Auto_Position: 1
+         Replicate_Rewrite_DB: 
+                 Channel_Name: 
+           Source_TLS_Version: 
+       Source_public_key_path: 
+        Get_Source_public_key: 1
+            Network_Namespace: 
+1 row in set (0.001 sec)
+
+mysql> 
+```
+
+### 5. После успешного запуска реплики проверяем её работу
+
+На мастере записываем новую запись в таблицу:
+
+```
+[root@master ~]# mysql -uroot -p
+Enter password: 
+Welcome to the MySQL monitor.  Commands end with ; or \g.
+Your MySQL connection id is 12
+Server version: 9.7.4-4 Percona Server (GPL), Release 4, Revision 931a1775
+
+Copyright (c) 2009-2026 Percona LLC and/or its affiliates
+Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+
+Oracle is a registered trademark of Oracle Corporation and/or its
+affiliates. Other names may be trademarks of their respective
+owners.
+
+Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
+
+mysql> USE bet;
+Reading table information for completion of table and column names
+You can turn off this feature to get a quicker startup with -A
+
+Database changed
+mysql> 
+mysql> INSERT INTO bookmaker (id,bookmaker_name) VALUES(1,'1xbet');
+Query OK, 1 row affected (0.660 sec)
+
+mysql> SELECT * FROM bookmaker;
++----+----------------+
+| id | bookmaker_name |
++----+----------------+
+|  1 | 1xbet          |
+|  4 | betway         |
+|  5 | bwin           |
+|  6 | ladbrokes      |
+|  3 | unibet         |
++----+----------------+
+5 rows in set (0.002 sec)
+
+mysql> 
+```
+
+После этого новая запись также появляется на Slave:
+
+```
+mysql> use bet;
+Reading table information for completion of table and column names
+You can turn off this feature to get a quicker startup with -A
+
+Database changed
+mysql> SELECT * FROM bookmaker;
++----+----------------+
+| id | bookmaker_name |
++----+----------------+
+|  1 | 1xbet          |
+|  4 | betway         |
+|  5 | bwin           |
+|  6 | ladbrokes      |
+|  3 | unibet         |
++----+----------------+
+5 rows in set (0.001 sec)
+
+mysql> 
+mysql> SELECT @@GLOBAL.gtid_executed;
++--------------------------------------------------------------------------------------+
+| @@GLOBAL.gtid_executed                                                               |
++--------------------------------------------------------------------------------------+
+| b7d3fdd9-fbc3-11f1-b347-080027d8a108:1-40,
+eba69611-fba6-11f1-bde4-080027d8a108:1-42 |
++--------------------------------------------------------------------------------------+
+1 row in set (0.001 sec)
+
+mysql> 
+```
+
+На мастере данная транзакция также видна в бинлоге - но так как бинлог сконфигурирован в режиме ROW, то для просмотра транзакций в данном режиме необходимо использовать декодер (ключ -v утилиты mysqlbinlog):
+
+```
+[root@master ~]# mysql -uroot -p -e "SHOW BINARY LOG STATUS;"
+Enter password: 
++------------------+----------+--------------+------------------+-------------------------------------------+
+| File             | Position | Binlog_Do_DB | Binlog_Ignore_DB | Executed_Gtid_Set                         |
++------------------+----------+--------------+------------------+-------------------------------------------+
+| mysql-bin.000004 |      491 |              |                  | eba69611-fba6-11f1-bde4-080027d8a108:1-42 |
++------------------+----------+--------------+------------------+-------------------------------------------+
+[root@master ~]#
+[root@master ~]#
+[root@master ~]#
+[root@master ~]# mysqlbinlog --include-gtids="eba69611-fba6-11f1-bde4-080027d8a108:42" /var/lib/mysql/mysql-bin.000004
+# The proper term is pseudo_replica_mode, but we use this compatibility alias
+# to make the statement usable on server versions 8.0.24 and older.
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=1*/;
+/*!50003 SET @OLD_COMPLETION_TYPE=@@COMPLETION_TYPE,COMPLETION_TYPE=0*/;
+DELIMITER /*!*/;
+# at 4
+#261220  2:37:44 server id 1  end_log_pos 127 CRC32 0xfd7045da 	Start: binlog v 4, server v 9.7.4-4 created 261220  2:37:44 at startup
+# Warning: this binlog is either in use or was not closed properly.
+ROLLBACK/*!*/;
+BINLOG '
+eD8naw8BAAAAewAAAH8AAAABAAQAOS43LjQtNAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAB4PydrEwANAAgAAAAABAAEAAAAYwAEGggAAAAAAAACAAAACgoKKioAEjQA
+CigAAAHaRXD9
+'/*!*/;
+# at 127
+#261220  2:37:44 server id 1  end_log_pos 198 CRC32 0xcc4e5fd3 	Previous-GTIDs
+# eba69611-fba6-11f1-bde4-080027d8a108:40-41
+# at 198
+#261220  5:07:37 server id 1  end_log_pos 277 CRC32 0xaf101683 	GTID	last_committed=0	sequence_number=1	rbr_only=yesoriginal_committed_timestamp=1797743257500062	immediate_commit_timestamp=1797743257500062	transaction_length=293
+/*!50718 SET TRANSACTION ISOLATION LEVEL READ COMMITTED*//*!*/;
+# original_commit_timestamp=1797743257500062 (2026-12-20 05:07:37.500062 UTC)
+# immediate_commit_timestamp=1797743257500062 (2026-12-20 05:07:37.500062 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1797743257500062*//*!*/;
+/*!80014 SET @@session.original_server_version=90704*//*!*/;
+/*!80014 SET @@session.immediate_server_version=90704*//*!*/;
+SET @@SESSION.GTID_NEXT= 'eba69611-fba6-11f1-bde4-080027d8a108:42'/*!*/;
+# at 277
+#261220  5:07:37 server id 1  end_log_pos 353 CRC32 0x98c8bed8 	Query	thread_id=12	exec_time=0	error_code=0
+SET TIMESTAMP=1797743257/*!*/;
+SET @@session.pseudo_thread_id=12/*!*/;
+SET @@session.foreign_key_checks=1, @@session.sql_auto_is_null=0, @@session.unique_checks=1, @@session.autocommit=1/*!*/;
+SET @@session.sql_mode=1168113696/*!*/;
+SET @@session.auto_increment_increment=1, @@session.auto_increment_offset=1/*!*/;
+/*!\C utf8mb4 *//*!*/;
+SET @@session.character_set_client=255,@@session.collation_connection=255,@@session.collation_server=255/*!*/;
+SET @@session.lc_time_names=0/*!*/;
+SET @@session.collation_database=DEFAULT/*!*/;
+/*!80011 SET @@session.default_collation_for_utf8mb4=255*//*!*/;
+BEGIN
+/*!*/;
+# at 353
+#261220  5:07:37 server id 1  end_log_pos 413 CRC32 0x3a72047d 	Table_map: `bet`.`bookmaker` mapped to number 86
+# has_generated_invisible_primary_key=0
+# at 413
+#261220  5:07:37 server id 1  end_log_pos 460 CRC32 0x61b9768c 	Write_rows: table id 86 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+
+BINLOG '
+mWInaxMBAAAAPAAAAJ0BAAAAAFYAAAAAAAMAA2JldAAJYm9va21ha2VyAAIDDwL9AgIBAQACASF9
+BHI6
+mWInax4BAAAALwAAAMwBAAAAAFYAAAAAABEAAgAC/wABAAAABQAxeGJldIx2uWE=
+'/*!*/;
+# at 460
+#261220  5:07:37 server id 1  end_log_pos 491 CRC32 0x7c8667ad 	Xid = 28
+COMMIT/*!*/;
+SET @@SESSION.GTID_NEXT= 'AUTOMATIC' /* added by mysqlbinlog */ /*!*/;
+DELIMITER ;
+# End of log file
+/*!50003 SET COMPLETION_TYPE=@OLD_COMPLETION_TYPE*/;
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=0*/;
+[root@master ~]# 
+[root@master ~]#
+[root@master ~]#
+[root@master ~]#
+[root@master ~]# mysqlbinlog --base64-output=DECODE-ROWS -v /var/lib/mysql/mysql-bin.000004
+# The proper term is pseudo_replica_mode, but we use this compatibility alias
+# to make the statement usable on server versions 8.0.24 and older.
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=1*/;
+/*!50003 SET @OLD_COMPLETION_TYPE=@@COMPLETION_TYPE,COMPLETION_TYPE=0*/;
+DELIMITER /*!*/;
+# at 4
+#261220  2:37:44 server id 1  end_log_pos 127 CRC32 0xfd7045da 	Start: binlog v 4, server v 9.7.4-4 created 261220  2:37:44 at startup
+# Warning: this binlog is either in use or was not closed properly.
+ROLLBACK/*!*/;
+# at 127
+#261220  2:37:44 server id 1  end_log_pos 198 CRC32 0xcc4e5fd3 	Previous-GTIDs
+# eba69611-fba6-11f1-bde4-080027d8a108:40-41
+# at 198
+#261220  5:07:37 server id 1  end_log_pos 277 CRC32 0xaf101683 	GTID	last_committed=0	sequence_number=1	rbr_only=yesoriginal_committed_timestamp=1797743257500062	immediate_commit_timestamp=1797743257500062	transaction_length=293
+/*!50718 SET TRANSACTION ISOLATION LEVEL READ COMMITTED*//*!*/;
+# original_commit_timestamp=1797743257500062 (2026-12-20 05:07:37.500062 UTC)
+# immediate_commit_timestamp=1797743257500062 (2026-12-20 05:07:37.500062 UTC)
+/*!80001 SET @@session.original_commit_timestamp=1797743257500062*//*!*/;
+/*!80014 SET @@session.original_server_version=90704*//*!*/;
+/*!80014 SET @@session.immediate_server_version=90704*//*!*/;
+SET @@SESSION.GTID_NEXT= 'eba69611-fba6-11f1-bde4-080027d8a108:42'/*!*/;
+# at 277
+#261220  5:07:37 server id 1  end_log_pos 353 CRC32 0x98c8bed8 	Query	thread_id=12	exec_time=0	error_code=0
+SET TIMESTAMP=1797743257/*!*/;
+SET @@session.pseudo_thread_id=12/*!*/;
+SET @@session.foreign_key_checks=1, @@session.sql_auto_is_null=0, @@session.unique_checks=1, @@session.autocommit=1/*!*/;
+SET @@session.sql_mode=1168113696/*!*/;
+SET @@session.auto_increment_increment=1, @@session.auto_increment_offset=1/*!*/;
+/*!\C utf8mb4 *//*!*/;
+SET @@session.character_set_client=255,@@session.collation_connection=255,@@session.collation_server=255/*!*/;
+SET @@session.lc_time_names=0/*!*/;
+SET @@session.collation_database=DEFAULT/*!*/;
+/*!80011 SET @@session.default_collation_for_utf8mb4=255*//*!*/;
+BEGIN
+/*!*/;
+# at 353
+#261220  5:07:37 server id 1  end_log_pos 413 CRC32 0x3a72047d 	Table_map: `bet`.`bookmaker` mapped to number 86
+# has_generated_invisible_primary_key=0
+# at 413
+#261220  5:07:37 server id 1  end_log_pos 460 CRC32 0x61b9768c 	Write_rows: table id 86 flags: STMT_END_F USE_SQL_FOREIGN_KEY_F
+### INSERT INTO `bet`.`bookmaker`
+### SET
+###   @1=1
+###   @2='1xbet'
+# at 460
+#261220  5:07:37 server id 1  end_log_pos 491 CRC32 0x7c8667ad 	Xid = 28
+COMMIT/*!*/;
+SET @@SESSION.GTID_NEXT= 'AUTOMATIC' /* added by mysqlbinlog */ /*!*/;
+DELIMITER ;
+# End of log file
+/*!50003 SET COMPLETION_TYPE=@OLD_COMPLETION_TYPE*/;
+/*!50530 SET @@SESSION.PSEUDO_SLAVE_MODE=0*/;
+[root@master ~]#
+```
+
+Выше видно, что с ключом -v транзакция видна в бинлоге мастера:
+
+```
+### INSERT INTO `bet`.`bookmaker`
+### SET
+###   @1=1
+###   @2='1xbet'
+# at 460
+#261220  5:07:37 server id 1  end_log_pos 491 CRC32 0x7c8667ad 	Xid = 28
+COMMIT/*!*/;
+```
+
+а без этого ключа она выглядит как бинарная строка закодированная в base64.
+
+
+# КОНЕЦ
+
