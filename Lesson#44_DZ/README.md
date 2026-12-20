@@ -1069,5 +1069,410 @@ COMMIT/*!*/;
 а без этого ключа она выглядит как бинарная строка закодированная в base64.
 
 
+### 6. Vagrant + Ansible проект для для разворачивания и конфигурирования Percona server на Master и Slave
+
+Общая структура проекта:
+
+```
+[admin_insta11@mv334 mysql_lab]$ tree
+.
+├── files
+│   ├── 02-max-connections.cnf
+│   ├── 03-performance.cnf
+│   └── 04-slow-query.cnf
+├── group_vars
+│   ├── master.yml
+│   ├── mysql_servers.yml
+│   └── slave.yml
+├── inventory.ini
+├── playbook.yml
+├── templates
+│   ├── 01-base.cnf.j2
+│   └── 05-binlog.cnf.j2
+└── Vagrantfile
+
+3 directories, 11 files
+```
+
+Vagrantfile для создания ВМ:
+
+```
+[admin_insta11@mv334 mysql_lab]$ cat Vagrantfile 
+# -*- mode: ruby -*-
+# vim: set ft=ruby :
+BOX_NAME = ENV['VAGRANT_BOX'] || 'centos/7'
+
+
+MACHINES = {
+  :master => {
+        :box_name => BOX_NAME,
+        :ip_addr => '192.168.56.150'
+  },
+  :slave => {
+        :box_name => BOX_NAME,
+        :ip_addr => '192.168.56.151'
+  }
+}
+
+Vagrant.configure("2") do |config|
+
+  MACHINES.each do |boxname, boxconfig|
+
+      config.vm.define boxname do |box|
+
+          box.vm.box = boxconfig[:box_name]
+          box.vm.host_name = boxname.to_s
+
+          box.vm.network "private_network", ip: boxconfig[:ip_addr]
+
+          box.vm.provider :virtualbox do |vb|
+            vb.customize ["modifyvm", :id, "--memory", "4096"]
+          end
+
+          box.vm.provision :shell do |s|
+             s.inline = 'mkdir -p ~root/.ssh; cp ~vagrant/.ssh/auth* ~root/.ssh'
+          end
+
+      end
+  end
+end
+```
+
+Ниже приведены файлы проекта:
+
+Общие файлы для Master и Slave:
+
+```
+[admin_insta11@mv334 mysql_lab]$ ll files
+итого 12
+-rw-rw-r-- 1 admin_insta11 admin_insta11  49 дек 20 10:22 02-max-connections.cnf
+-rw-rw-r-- 1 admin_insta11 admin_insta11 724 дек 20 10:25 03-performance.cnf
+-rw-rw-r-- 1 admin_insta11 admin_insta11  67 дек 20 10:26 04-slow-query.cnf
+[admin_insta11@mv334 mysql_lab]$ 
+[admin_insta11@mv334 mysql_lab]$ cat files/02-max-connections.cnf 
+[mysqld]
+wait-timeout = 60
+max-connections = 500
+[admin_insta11@mv334 mysql_lab]$ cat files/03-performance.cnf 
+[mysqld]
+skip-external-locking
+key-buffer-size = 384M
+max-allowed-packet = 16M
+table-open-cache = 5000
+sort-buffer-size = 64M
+join-buffer-size = 64M
+read-buffer-size = 2M
+read-rnd-buffer-size = 8M
+myisam-sort-buffer-size = 64M
+thread-cache-size = 8
+#query-cache-limit = 64M # этот параметр является неправильным в современной версии Percona
+#query-cache-size = 1024M # этот параметр является неправильным в современной версии Percona
+tmp-table-size = 1024M
+max-heap-table-size = 1024M
+#thread-concurrency = 8 # Из за этого параметра на Vagrant-овской виртуалке mysql не взлетает
+[admin_insta11@mv334 mysql_lab]$ 
+[admin_insta11@mv334 mysql_lab]$ cat files/04-slow-query.cnf 
+[mysqld]
+slow-query-log = 1
+log-output = TABLE
+long-query-time = 2
+```
+
+Файлы шаблонов, отличающиеся для Master и Slave:
+
+```
+[admin_insta11@mv334 mysql_lab]$ ll templates
+итого 8
+-rw-rw-r-- 1 admin_insta11 admin_insta11 221 дек 20 10:19 01-base.cnf.j2
+-rw-rw-r-- 1 admin_insta11 admin_insta11 610 дек 20 10:28 05-binlog.cnf.j2
+[admin_insta11@mv334 mysql_lab]$ 
+[admin_insta11@mv334 mysql_lab]$ cat templates/01-base.cnf.j2 
+[mysqld]
+pid-file=/var/run/mysqld/mysqld.pid
+log-error=/var/log/mysqld.log
+datadir=/var/lib/mysql
+socket=/var/lib/mysql/mysql.sock
+symbolic-links=0
+
+server-id = {{ server_id }}
+innodb_file_per_table = 1
+skip-name-resolve
+[admin_insta11@mv334 mysql_lab]$ cat templates/05-binlog.cnf.j2 
+[mysqld]
+log-bin = mysql-bin
+#expire-logs-days = 7 # этот параметр является неправильным в современной версии Percona
+max-binlog-size = 16M
+binlog-format = "ROW"
+
+# GTID replication config
+log-slave-updates = On
+gtid-mode = On
+enforce-gtid-consistency = On
+{% if read_only | bool %}
+read-only = On
+{% endif %}
+
+{% if replicate_ignore_tables | length > 0 %}
+# Эта часть только для слэйва - исключаем репликацию таблиц
+{% for t in replicate_ignore_tables %}
+replicate-ignore-table={{ t }}
+{% endfor %}
+{% endif %}
+```
+
+Файлы переменных:
+
+```
+[admin_insta11@mv334 mysql_lab]$ ll group_vars
+итого 12
+-rw-rw-r-- 1 admin_insta11 admin_insta11  62 дек 20 10:17 master.yml
+-rw-rw-r-- 1 admin_insta11 admin_insta11 116 дек 20 10:17 mysql_servers.yml
+-rw-rw-r-- 1 admin_insta11 admin_insta11 104 дек 20 10:18 slave.yml
+[admin_insta11@mv334 mysql_lab]$ 
+[admin_insta11@mv334 mysql_lab]$ cat group_vars/mysql_servers.yml 
+---
+percona_release_rpm: "https://repo.percona.com/yum/percona-release-latest.noarch.rpm"
+percona_repo: "ps-97-lts"
+[admin_insta11@mv334 mysql_lab]$ 
+[admin_insta11@mv334 mysql_lab]$ cat group_vars/master.yml 
+---
+server_id: 1
+read_only: false
+replicate_ignore_tables: []
+[admin_insta11@mv334 mysql_lab]$ cat group_vars/slave.yml 
+---
+server_id: 2
+read_only: true
+replicate_ignore_tables:
+  - bet.events_on_demand
+  - bet.v_same_event
+[admin_insta11@mv334 mysql_lab]$
+```
+
+Файл inventory:
+
+```
+[admin_insta11@mv334 mysql_lab]$ cat inventory.ini 
+[mysql_servers]
+master ansible_host=192.168.56.150 ansible_port=22 ansible_user=vagrant ansible_ssh_private_key_file=.vagrant/machines/master/virtualbox/private_key
+slave  ansible_host=192.168.56.151 ansible_port=22 ansible_user=vagrant ansible_ssh_private_key_file=.vagrant/machines/slave/virtualbox/private_key
+
+[mysql_servers:vars]
+ansible_become=true
+ansible_become_method=sudo
+
+[master]
+master
+
+[slave]
+slave
+
+```
+
+Файл ansible playbook:
+
+```
+[admin_insta11@mv334 mysql_lab]$ cat playbook.yml 
+---
+- name: Install and configure Percona Server for MySQL
+  hosts: mysql_servers
+  become: true
+
+  tasks:
+    - name: Show available MySQL modules (informational)
+      ansible.builtin.command: dnf module list mysql
+      register: mysql_modules
+      changed_when: false
+
+    - name: Disable default MySQL module
+      ansible.builtin.command: dnf -y module disable mysql
+      register: module_disable
+      changed_when: "'Disabling' in module_disable.stdout"
+      failed_when: >-
+        module_disable.rc != 0 and
+        'not' not in module_disable.stdout | lower
+
+    - name: Install percona-release repository package
+      ansible.builtin.dnf:
+        name: "{{ percona_release_rpm }}"
+        state: present
+        disable_gpg_check: true
+
+    - name: Import Percona GPG key
+      ansible.builtin.rpm_key:
+        state: present
+        key: /etc/pki/rpm-gpg/PERCONA-PACKAGING-KEY
+
+    - name: Enable Percona PS repository
+      ansible.builtin.command: percona-release enable-only {{ percona_repo }} release
+      register: percona_enable
+      changed_when: "'enabled' in percona_enable.stdout | lower"
+
+    - name: Install Percona Server
+      ansible.builtin.dnf:
+        name: percona-server-server
+        state: present
+
+    - name: Ensure !includedir /etc/my.cnf.d/ is present in /etc/my.cnf
+      ansible.builtin.lineinfile:
+        path: /etc/my.cnf
+        line: "!includedir /etc/my.cnf.d/"
+        state: present
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart mysqld
+
+    - name: Ensure /etc/my.cnf.d exists
+      ansible.builtin.file:
+        path: /etc/my.cnf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy base config (server-id)
+      ansible.builtin.template:
+        src: templates/01-base.cnf.j2
+        dest: /etc/my.cnf.d/01-base.cnf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart mysqld
+
+    - name: Deploy binlog/GTID config
+      ansible.builtin.template:
+        src: templates/05-binlog.cnf.j2
+        dest: /etc/my.cnf.d/05-binlog.cnf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart mysqld
+
+    - name: Deploy shared config files
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "/etc/my.cnf.d/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - 02-max-connections.cnf
+        - 03-performance.cnf
+        - 04-slow-query.cnf
+      notify: Restart mysqld
+
+    - name: Ensure mysqld is enabled and started
+      ansible.builtin.systemd:
+        name: mysqld
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart mysqld
+      ansible.builtin.service:
+        name: mysqld
+        state: restarted
+```
+
+После создания ВМ запускаем проверяем доступ ansible, затем запускаем ansible playbook, ВМ успешно конфигурирутся:
+
+```
+[admin_insta11@mv334 mysql_lab]$ ansible all -i inventory.ini -m ping
+[WARNING]: Found both group and host with same name: master
+[WARNING]: Found both group and host with same name: slave
+slave | SUCCESS => {
+    "ansible_facts": {
+        "discovered_interpreter_python": "/usr/bin/python3"
+    },
+    "changed": false,
+    "ping": "pong"
+}
+master | SUCCESS => {
+    "ansible_facts": {
+        "discovered_interpreter_python": "/usr/bin/python3"
+    },
+    "changed": false,
+    "ping": "pong"
+}
+[admin_insta11@mv334 mysql_lab]$
+[admin_insta11@mv334 mysql_lab]$ ansible-playbook -i inventory.ini playbook.yml 
+[WARNING]: Found both group and host with same name: slave
+[WARNING]: Found both group and host with same name: master
+
+PLAY [Install and configure Percona Server for MySQL] ****************************************************************
+
+TASK [Gathering Facts] ***********************************************************************************************
+ok: [slave]
+ok: [master]
+
+TASK [Show available MySQL modules (informational)] ******************************************************************
+ok: [slave]
+ok: [master]
+
+TASK [Disable default MySQL module] **********************************************************************************
+changed: [slave]
+changed: [master]
+
+TASK [Install percona-release repository package] ********************************************************************
+changed: [master]
+changed: [slave]
+
+TASK [Import Percona GPG key] ****************************************************************************************
+changed: [master]
+changed: [slave]
+
+TASK [Enable Percona PS repository] **********************************************************************************
+ok: [master]
+ok: [slave]
+
+TASK [Install Percona Server] ****************************************************************************************
+changed: [slave]
+changed: [master]
+
+TASK [Ensure !includedir /etc/my.cnf.d/ is present in /etc/my.cnf] ***************************************************
+changed: [master]
+changed: [slave]
+
+TASK [Ensure /etc/my.cnf.d exists] ***********************************************************************************
+ok: [master]
+ok: [slave]
+
+TASK [Deploy base config (server-id)] ********************************************************************************
+changed: [master]
+changed: [slave]
+
+TASK [Deploy binlog/GTID config] *************************************************************************************
+changed: [master]
+changed: [slave]
+
+TASK [Deploy shared config files] ************************************************************************************
+changed: [slave] => (item=02-max-connections.cnf)
+changed: [master] => (item=02-max-connections.cnf)
+changed: [slave] => (item=03-performance.cnf)
+changed: [slave] => (item=04-slow-query.cnf)
+changed: [master] => (item=03-performance.cnf)
+changed: [master] => (item=04-slow-query.cnf)
+
+TASK [Ensure mysqld is enabled and started] **************************************************************************
+changed: [slave]
+changed: [master]
+
+RUNNING HANDLER [Restart mysqld] *************************************************************************************
+changed: [slave]
+changed: [master]
+
+PLAY RECAP ***********************************************************************************************************
+master                     : ok=14   changed=10   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+slave                      : ok=14   changed=10   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[admin_insta11@mv334 mysql_lab]$ 
+```
+
+Репозиторий для развёртывания и конфигурирования лабораторного стенда размещён по ссылке:
+
+https://github.com/kosogoroff/mysql_lab.git
+
+
 # КОНЕЦ
 
