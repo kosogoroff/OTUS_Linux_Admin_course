@@ -407,7 +407,7 @@ No VM guests are running outdated hypervisor (qemu) binaries on this host.
 vagrant@server:/tmp$ 
 ```
 
-Сзодаём и импортируем БД zabbix, создаём пользователя zabbix с необходимыми привилегиями:
+Создаём и импортируем БД zabbix, создаём пользователя zabbix с необходимыми привилегиями:
 
 ```
 vagrant@server:/tmp$ sudo mysql
