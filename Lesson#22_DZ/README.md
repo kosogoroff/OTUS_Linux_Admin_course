@@ -625,7 +625,7 @@ W: Some index files failed to download. They have been ignored, or old ones used
 vagrant@server:/tmp$ 
 ```
 
-Киевский репозиторий недоступен - указываем репощитория явно:
+Автоматически выбранный киевский репозиторий недоступен - указываем адрес репозитория явно:
 
 ```
 vagrant@server:/tmp$ sudo sed -i 's|https://deb.mariadb.org/11.4/ubuntu|https://archive.mariadb.org/mariadb-11.4.14/repo/ubuntu|' /etc/apt/sources.list.d/mariadb.sources
