@@ -227,7 +227,9 @@ VM, run `vagrant status NAME`.
 [admin_insta11@mv334 postgresql_lab]$
 ```
 
-### 2. Конфигурирование Node1 , PostgreSQL master server
+### 2. Устанавливаем PostgreSQL на Node1 и Node2
+
+Устанавливаем PostgreSQL на Node1 (на Node2 устанавливается аналогично - для краткости не приводится)
 
 ```
 [admin_insta11@mv334 postgresql_lab]$ vagrant ssh node1
@@ -265,5 +267,375 @@ Get:5 http://us.archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4,1
 Get:6 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3,855 kB]
 Get:7 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [537 kB]
 <...>
+226 packages can be upgraded. Run 'apt list --upgradable' to see them.
+root@node1:~# 
+root@node1:~# apt install postgresql postgresql-contrib
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following additional packages will be installed:
+  libcommon-sense-perl libjson-perl libjson-xs-perl libllvm14 libpq5 libsensors-config libsensors5 libtypes-serialiser-perl postgresql-14 postgresql-client-14 postgresql-client-common
+  postgresql-common ssl-cert sysstat
+Suggested packages:
+  lm-sensors postgresql-doc postgresql-doc-14 isag
+The following NEW packages will be installed:
+  libcommon-sense-perl libjson-perl libjson-xs-perl libllvm14 libpq5 libsensors-config libsensors5 libtypes-serialiser-perl postgresql postgresql-14 postgresql-client-14
+  postgresql-client-common postgresql-common postgresql-contrib ssl-cert sysstat
+0 upgraded, 16 newly installed, 0 to remove and 226 not upgraded.
+Need to get 17.8 MB/42.7 MB of archives.
+After this operation, 162 MB of additional disk space will be used.
+Do you want to continue? [Y/n] y
+Get:1 http://us.archive.ubuntu.com/ubuntu jammy-updates/main amd64 libpq5 amd64 14.25-0ubuntu0.22.04.2 [160 kB]
+Get:2 http://us.archive.ubuntu.com/ubuntu jammy-updates/main amd64 postgresql-client-14 amd64 14.25-0ubuntu0.22.04.2 [1,252 kB]
+Get:3 http://us.archive.ubuntu.com/ubuntu jammy-updates/main amd64 postgresql-14 amd64 14.25-0ubuntu0.22.04.2 [16.4 MB]
+Fetched 17.8 MB in 40s (446 kB/s)                                                                                                                                                            
+Preconfiguring packages ...
+Selecting previously unselected package libcommon-sense-perl:amd64.
+(Reading database ... 45823 files and directories currently installed.)
+Preparing to unpack .../00-libcommon-sense-perl_3.75-2build1_amd64.deb ...
+<...>
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+root@node1:~# 
+root@node1:~# systemctl start postgresql
+root@node1:~# 
+root@node1:~# systemctl enable postgresql
+Synchronizing state of postgresql.service with SysV service script with /lib/systemd/systemd-sysv-install.
+Executing: /lib/systemd/systemd-sysv-install enable postgresql
+root@node1:~#
+```
+
+### 3. Конфигурирование репликации с Node1 (PostgreSQL master server) на Node2 (PostgreSQL replica)
+
+### 3.1 Конфигурирование Node1 , PostgreSQL master server
+
+Создаём на Node1 роль для репликации, устанавливаем необходимые параметры для репликации в файлах
+/etc/postgresql/14/main/postgresql.conf и /etc/postgresql/14/main/pg_hba.conf , перезагружаем сервер
+с новыми параметрами:
 
 ```
+root@node1:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# CREATE USER replicator WITH REPLICATION Encrypted PASSWORD 'Otus2022!';
+CREATE ROLE
+postgres=# 
+postgres-# \q
+root@node1:~# 
+root@node1:~# vi /etc/postgresql/14/main/postgresql.conf
+root@node1:~#
+root@node1:~# cat /etc/postgresql/14/main/postgresql.conf | grep -v "^#\|^[[:blank:]]*#\|^[[:blank:]]*$"
+data_directory = '/var/lib/postgresql/14/main'		# use data in another directory
+hba_file = '/etc/postgresql/14/main/pg_hba.conf'	# host-based authentication file
+ident_file = '/etc/postgresql/14/main/pg_ident.conf'	# ident configuration file
+external_pid_file = '/var/run/postgresql/14-main.pid'			# write an extra PID file
+listen_addresses = 'localhost, 192.168.57.11'		# what IP address(es) to listen on;
+port = 5432				# (change requires restart)
+max_connections = 100			# (change requires restart)
+unix_socket_directories = '/var/run/postgresql'	# comma-separated list of directories
+password_encryption = scram-sha-256	# scram-sha-256 or md5
+ssl = off
+ssl_cert_file = '/etc/ssl/certs/ssl-cert-snakeoil.pem'
+ssl_key_file = '/etc/ssl/private/ssl-cert-snakeoil.key'
+shared_buffers = 128MB			# min 128kB
+dynamic_shared_memory_type = posix	# the default is the first option
+wal_level = replica			# minimal, replica, or logical
+max_wal_size = 1GB
+min_wal_size = 80MB
+max_wal_senders = 3		# max number of walsender processes
+max_replication_slots = 3	# max number of replication slots
+hot_standby = on			# "off" disallows queries during recovery
+hot_standby_feedback = on		# send info from standby to prevent
+log_directory = 'log'			# directory where log files are written,
+log_filename = 'postgresql-%Y-%m-%d_%H%M%S.log'	# log file name pattern,
+log_rotation_age = 1d			# Automatic rotation of logfiles will
+log_rotation_size = 0   		# Automatic rotation of logfiles will
+log_truncate_on_rotation = on		# If on, an existing log file with the
+log_line_prefix = '%m [%p] '		# special values:
+log_timezone = 'UTC+3'
+cluster_name = '14/main'			# added to process titles if nonempty
+stats_temp_directory = '/var/run/postgresql/14-main.pg_stat_tmp'
+datestyle = 'iso, mdy'
+timezone = 'UTC+3'
+lc_messages = 'en_US.UTF-8'			# locale for system error message
+lc_monetary = 'en_US.UTF-8'			# locale for monetary formatting
+lc_numeric = 'en_US.UTF-8'			# locale for number formatting
+lc_time = 'en_US.UTF-8'				# locale for time formatting
+default_text_search_config = 'pg_catalog.english'
+include_dir = 'conf.d'			# include files ending in '.conf' from
+root@node1:~#
+root@node1:~#
+root@node1:~#
+root@node1:~# vi /etc/postgresql/14/main/pg_hba.conf
+root@node1:~# 
+root@node1:~# cat /etc/postgresql/14/main/pg_hba.conf
+# PostgreSQL Client Authentication Configuration File
+# ===================================================
+#
+<...>
+# Database administrative login by Unix domain socket
+local   all             postgres                                peer
+
+# TYPE  DATABASE        USER            ADDRESS                 METHOD
+
+# "local" is for Unix domain socket connections only
+local   all             all                                     peer
+# IPv4 local connections:
+host    all             all             127.0.0.1/32            scram-sha-256
+# IPv6 local connections:
+host    all             all             ::1/128                 scram-sha-256
+# Allow replication connections from localhost, by a user with the
+# replication privilege.
+local   replication     all                                     peer
+host    replication     all             127.0.0.1/32            scram-sha-256
+host    replication     all             ::1/128                 scram-sha-256
+host    replication     replicator      192.168.57.11/32        scram-sha-256
+host    replication     replicator      192.168.57.12/32        scram-sha-256
+
+root@node1:~# 
+root@node1:~# systemctl restart postgresql
+root@node1:~# 
+```
+
+### 3.2 Конфигурирование Node2 , PostgreSQL replica
+
+На Node2 останавливаем сервер, на всякий случай очищаем директорию с базой данных, копируем базу данных с мастера Node1 с включением репликации,
+исправляем права файлов и директорий с БД и запускаем сервер:
+
+```
+root@node2:~# ll /var/lib/postgresql/14/main/
+total 88
+drwx------ 19 postgres postgres 4096 Dec 27 09:27 ./
+drwxr-xr-x  3 postgres postgres 4096 Dec 27 09:26 ../
+drwx------  5 postgres postgres 4096 Dec 27 09:26 base/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 global/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_commit_ts/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_dynshmem/
+drwx------  4 postgres postgres 4096 Dec 27 09:27 pg_logical/
+drwx------  4 postgres postgres 4096 Dec 27 09:26 pg_multixact/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_notify/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_replslot/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_serial/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_snapshots/
+drwx------  2 postgres postgres 4096 Dec 27 09:27 pg_stat/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_stat_tmp/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_subtrans/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_tblspc/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_twophase/
+-rw-------  1 postgres postgres    3 Dec 27 09:26 PG_VERSION
+drwx------  3 postgres postgres 4096 Dec 27 09:26 pg_wal/
+drwx------  2 postgres postgres 4096 Dec 27 09:26 pg_xact/
+-rw-------  1 postgres postgres   88 Dec 27 09:26 postgresql.auto.conf
+-rw-------  1 postgres postgres  130 Dec 27 09:26 postmaster.opts
+root@node2:~# 
+root@node2:~# systemctl stop postgresql
+root@node2:~# 
+root@node2:~# rm -rf /var/lib/postgresql/14/main/*
+root@node2:~# 
+root@node2:~# pg_basebackup -h 192.168.57.11 -U replicator  -D /var/lib/postgresql/14/main/ -R -P
+Password: 
+26443/26443 kB (100%), 1/1 tablespace
+root@node2:~# 
+root@node2:~# ll /var/lib/postgresql/14/main/
+total 224
+drwx------ 19 postgres postgres   4096 Dec 27 10:17 ./
+drwxr-xr-x  3 postgres postgres   4096 Dec 27 09:26 ../
+-rw-------  1 root     root        225 Dec 27 10:17 backup_label
+-rw-------  1 root     root     136920 Dec 27 10:17 backup_manifest
+drwx------  5 root     root       4096 Dec 27 10:17 base/
+drwx------  2 root     root       4096 Dec 27 10:17 global/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_commit_ts/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_dynshmem/
+drwx------  4 root     root       4096 Dec 27 10:17 pg_logical/
+drwx------  4 root     root       4096 Dec 27 10:17 pg_multixact/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_notify/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_replslot/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_serial/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_snapshots/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_stat/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_stat_tmp/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_subtrans/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_tblspc/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_twophase/
+-rw-------  1 root     root          3 Dec 27 10:17 PG_VERSION
+drwx------  3 root     root       4096 Dec 27 10:17 pg_wal/
+drwx------  2 root     root       4096 Dec 27 10:17 pg_xact/
+-rw-------  1 root     root        337 Dec 27 10:17 postgresql.auto.conf
+-rw-------  1 root     root          0 Dec 27 10:17 standby.signal
+root@node2:~# 
+root@node2:~# chown -R postgres:postgres /var/lib/postgresql/14/main
+root@node2:~# 
+root@node2:~# chmod 700 /var/lib/postgresql/14/main
+root@node2:~# 
+root@node2:~# systemctl start postgresql
+root@node2:~# 
+```
+
+**Примечание:** При копировании командой pg_basebackup выше:
+
+- Конфиги не теряются. В Debian/Ubuntu основные настройки лежат в /etc/postgresql/14/main/, а не в каталоге данных, так что rm внутри main их не тронет. Но если вы создавали свои файлы именно в каталоге данных (например, редактировали postgresql.conf в main), сохраните их перед удалением — с флагом -R от primary приедут только standby.signal и postgresql.auto.conf с настройками репликации.
+
+- Не удаляйте сам каталог main, только его содержимое. pg_basebackup в Debian ругается ещё и на права (владелец должен быть postgres), поэтому команды chown и chmod 700 обязательны, если делаете это под root.
+
+- Флаг -X stream — не обязателен, но полезен: WAL-файлы, сгенерированные во время копирования, сразу пишутся в бэкап, а не ждут архивации. Если на primary не настроен wal_keep_size/архив, без него реплика может не подняться.
+
+- флаг -R уже делает всё нужное: создаёт файл standby.signal и прописывает primary_conninfo в postgresql.auto.conf. Пароль в primary_conninfo из -R не попадает, если вы не передали его в --conninfo — удобнее положить его в .pgpass или добавить passfile в postgresql.auto.conf, иначе реплика не подключится при автостарте.
+
+
+### 3.3. Проверка работы репликации
+
+Для проверки работы репликации на Node1 создаём базу данных и в ней создаём таблицу с записью. Проверяем появление БД и таблицы с записью на реплике Node 2:
+
+Также проверяем работу репликации командами: 
+На хосте node1 в psql вводим команду: select * from pg_stat_replication;
+На хосте node2 в psql вводим команду: select * from pg_stat_wal_receiver;
+Вывод обеих команд должен быть не пустым. 
+
+На Node1:
+
+```
+root@node1:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(3 rows)
+
+postgres=# CREATE DATABASE otus_test;
+CREATE DATABASE
+postgres=# 
+postgres=# use otus_test;
+ERROR:  syntax error at or near "use"
+LINE 1: use otus_test;
+        ^
+postgres=# \c otus_test
+You are now connected to database "otus_test" as user "postgres".
+otus_test=# 
+otus_test=# create table test (id bigint primary key);
+CREATE TABLE
+otus_test=# insert into test(id) values(1);
+INSERT 0 1
+otus_test=# select * from test;
+ id 
+----
+  1
+(1 row)
+
+otus_test=# 
+otus_test=# select * from pg_stat_replication;
+otus_test=# 
+otus_test=# select * from pg_stat_replication\G
+invalid command \G
+Try \? for help.
+otus_test-# 
+otus_test-# select * from pg_stat_replication;
+ERROR:  syntax error at or near "select"
+LINE 2: select * from pg_stat_replication;
+        ^
+otus_test=# 
+otus_test=# select * from pg_stat_replication;
+otus_test=# 
+otus_test=# \x on
+Expanded display is on.
+otus_test=# select * from pg_stat_replication;
+-[ RECORD 1 ]----+------------------------------
+pid              | 4552
+usesysid         | 16384
+usename          | replicator
+application_name | 14/main
+client_addr      | 192.168.57.12
+client_hostname  | 
+client_port      | 44886
+backend_start    | 2026-12-27 07:18:49.36009-03
+backend_xmin     | 
+state            | streaming
+sent_lsn         | 0/3023488
+write_lsn        | 0/3023488
+flush_lsn        | 0/3023488
+replay_lsn       | 0/3023488
+write_lag        | 
+flush_lag        | 
+replay_lag       | 
+sync_priority    | 0
+sync_state       | async
+reply_time       | 2026-12-27 07:39:09.322681-03
+
+otus_test=# \x off
+Expanded display is off.
+otus_test=# 
+otus_test=# \q
+root@node1:~# 
+root@node1:~#
+```
+
+На Node2:
+
+```
+root@node2:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ otus_test | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(4 rows)
+
+postgres=# \c otus_test
+You are now connected to database "otus_test" as user "postgres".
+otus_test=# 
+otus_test=# \dt
+        List of relations
+ Schema | Name | Type  |  Owner   
+--------+------+-------+----------
+ public | test | table | postgres
+(1 row)
+
+otus_test=# select * from test;
+ id 
+----
+  1
+(1 row)
+
+otus_test=# 
+otus_test=#  select * from pg_stat_wal_receiver\gx
+-[ RECORD 1 ]---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+pid                   | 4546
+status                | streaming
+receive_start_lsn     | 0/3000000
+receive_start_tli     | 1
+written_lsn           | 0/3023488
+flushed_lsn           | 0/3023488
+received_tli          | 1
+last_msg_send_time    | 2026-12-27 10:39:49.256629+00
+last_msg_receipt_time | 2026-12-27 10:39:49.307243+00
+latest_end_lsn        | 0/3023488
+latest_end_time       | 2026-12-27 10:31:48.507925+00
+slot_name             | 
+sender_host           | 192.168.57.11
+sender_port           | 5432
+conninfo              | user=replicator password=******** channel_binding=prefer dbname=replication host=192.168.57.11 port=5432 fallback_application_name=14/main sslmode=prefer sslcompression=0 sslsni=1 ssl_min_protocol_version=TLSv1.2 gssencmode=prefer krbsrvname=postgres target_session_attrs=any
+
+otus_test=# 
+```
+
+
+
+## 4. Настраиваем резервное копирование с помощью Barman
