@@ -645,3 +645,537 @@ otus_test=#
 
 
 ## 4. Настраиваем резервное копирование с помощью Barman
+
+На Node1 устанавливаем barman-cli , генерируем ключи для аутентификации по ключам при входе с Node1 на Barman под пользователем postgres, создаём пользователя barman
+с правами суперпользователя, вносим строки для доступа пользователя barman в файл /etc/postgresql/14/main/pg_hba.conf и перегружаем сервер для применения изменений :
+
+```
+[admin_insta11@mv334 postgresql_lab]$ vagrant ssh node1
+Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-160-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+ System information as of Sun Dec 27 02:26:26 PM UTC 2026
+
+  System load:           0.0
+  Usage of /:            16.8% of 30.34GB
+  Memory usage:          14%
+  Swap usage:            0%
+  Processes:             149
+  Users logged in:       0
+  IPv4 address for eth0: 10.0.2.15
+  IPv6 address for eth0: fd17:625c:f037:2:a00:27ff:fe16:ddef
+
+
+This system is built by the Bento project by Chef Software
+More information can be found at https://github.com/chef/bento
+
+Use of this system is acceptance of the OS vendor EULA and License Agreements.
+Last login: Sun Dec 27 12:30:10 2026 from 10.0.2.2
+vagrant@node1:~$ 
+vagrant@node1:~$ sudo -i
+root@node1:~# 
+root@node1:~# apt install barman-cli
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following additional packages will be installed:
+  barman-cli-cloud python3-argcomplete python3-barman python3-boto3 python3-botocore python3-dateutil python3-jmespath python3-psycopg2 python3-s3transfer
+Suggested packages:
+  python-psycopg2-doc
+The following NEW packages will be installed:
+  barman-cli barman-cli-cloud python3-argcomplete python3-barman python3-boto3 python3-botocore python3-dateutil python3-jmespath python3-psycopg2 python3-s3transfer
+0 upgraded, 10 newly installed, 0 to remove and 226 not upgraded.
+Need to get 5,098 kB of archives.
+After this operation, 67.7 MB of additional disk space will be used.
+Do you want to continue? [Y/n] y
+Get:1 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 python3-argcomplete all 1.8.1-1.5 [27.2 kB]
+Get:2 http://us.archive.ubuntu.com/ubuntu jammy/main amd64 python3-dateutil all 2.8.1-6 [78.4 kB]
+Get:3 http://us.archive.ubuntu.com/ubuntu jammy/main amd64 python3-psycopg2 amd64 2.9.2-1build2 [136 kB]
+Get:4 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 python3-barman all 2.18-1 [180 kB]
+Get:5 http://us.archive.ubuntu.com/ubuntu jammy/main amd64 python3-jmespath all 0.10.0-1 [21.7 kB]
+Get:6 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 python3-botocore all 1.23.34+repack-1 [4,508 kB]
+Get:7 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 python3-s3transfer all 0.5.0-1 [51.5 kB]
+Get:8 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 python3-boto3 all 1.20.34+dfsg-1 [68.0 kB]
+Get:9 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 barman-cli-cloud all 2.18-1 [20.8 kB]
+Get:10 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 barman-cli all 2.18-1 [5,480 B]
+Fetched 5,098 kB in 4s (1,433 kB/s)   
+<...>
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+root@node1:~# 
+root@node1:~# su postgres
+postgres@node1:/root$ cd
+postgres@node1:~$ 
+postgres@node1:~$ ssh-keygen -t rsa -b 4096
+Generating public/private rsa key pair.
+Enter file in which to save the key (/var/lib/postgresql/.ssh/id_rsa): 
+Created directory '/var/lib/postgresql/.ssh'.
+Enter passphrase (empty for no passphrase): 
+Enter same passphrase again: 
+Your identification has been saved in /var/lib/postgresql/.ssh/id_rsa
+Your public key has been saved in /var/lib/postgresql/.ssh/id_rsa.pub
+The key fingerprint is:
+SHA256:Qu8o3AH9V0oOEC2iF/ZyFS5pT5FIYMGxx6PoriXrI0A postgres@node1
+The key's randomart image is:
++---[RSA 4096]----+
+|   .==++oo       |
+|   .=+o++.       |
+|   oo+Xo+ . .    |
+| E..o*oB + o     |
+|. ...oo S +      |
+|.. . . = .       |
+|o o o o .        |
+|.*   .           |
+|=oo              |
++----[SHA256]-----+
+postgres@node1:~$ 
+postgres@node1:~$ cat ~/.ssh/id_rsa.pub
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC1FhZo7finU72h/B3N8jiVAcvdbYONnpYHqCDUsyCIlL/ObDTzCm1ibgAHU4UTtiBXUV0ipGhqkyCPpUaCtfMi2MCmgyfdXYzx/72K2s4LG3tX8LK7qEMQLRS8rCR6XNeOIaHtUBtqHe/DO5+q/tWYY1J/RP4dup1kcaHOaLk8Uzts8W/Z6GYzTALqjDg05ICNSVWuYMGLX5TT0gaGxTG3h0J+ybInVwvnIr6q0npNKOp65JQ0L1G+5tlVJsVqULtHjBGJJktmf51iSG1H4Epr14MIZspgKo65eMdxg68NpTjjjVDybNUIWtoI1JGgTX0dUCZRzqbroS4waCrC426DSlbAxWQx49djP/bq3TcFf+fpYt5gtfDX5j/EFIc4ynjFMZvUZH3ibNPiPS9m/FdQPk6WX5lDQS1kVsFV9wXvBH5d3rmXzIsAHZ1G/Moi269F2oywk9LdJL4+Vf0nug3QqqqqDII8C90d5k2rD6KbzjPdQEIqBG8U5oA1+W9fOCKH97tVQc6rt/bhBrSLRMlvDBeQfzouQ5NFoTusBtmeFtGTKv//nzQJuF9vAsXYdMS48hnWvvpKotyeqLP1gDNI64dUh/6gu+Zzxyr4+NBIDFuG90KtfBawj37HP8HUjyXWmVklbRvsTrkWz1vo2bePlUdxVhEjsO+qn4QpqwYheQ== postgres@node1
+postgres@node1:~$
+postgres@node1:~$ psql -u postgres
+/usr/lib/postgresql/14/bin/psql: invalid option -- 'u'
+Try "psql --help" for more information.
+postgres@node1:~$ psql -U postgres
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# CREATE USER barman WITH REPLICATION,SUPERUSER Encrypted PASSWORD 'Otus2022!';
+CREATE ROLE
+postgres=# 
+postgres=# \du
+                                    List of roles
+ Role name  |                         Attributes                         | Member of 
+------------+------------------------------------------------------------+-----------
+ barman     | Superuser, Replication                                     | {}
+ postgres   | Superuser, Create role, Create DB, Replication, Bypass RLS | {}
+ replicator | Replication                                                | {}
+
+postgres=#
+postgres=# \q
+postgres@node1:~$
+root@node1:~# cat /etc/postgresql/14/main/pg_hba.conf
+# PostgreSQL Client Authentication Configuration File
+# ===================================================
+#
+<...>
+# Database administrative login by Unix domain socket
+local   all             postgres                                peer
+
+# TYPE  DATABASE        USER            ADDRESS                 METHOD
+
+# "local" is for Unix domain socket connections only
+local   all             all                                     peer
+# IPv4 local connections:
+host    all             all             127.0.0.1/32            scram-sha-256
+# IPv6 local connections:
+host    all             all             ::1/128                 scram-sha-256
+# Allow replication connections from localhost, by a user with the
+# replication privilege.
+local   replication     all                                     peer
+host    replication     all             127.0.0.1/32            scram-sha-256
+host    replication     all             ::1/128                 scram-sha-256
+host    replication     replicator      192.168.57.11/32        scram-sha-256
+host    replication     replicator      192.168.57.12/32        scram-sha-256
+host    all             barman          192.168.57.13/32        scram-sha-256
+host    replication     barman          192.168.57.13/32        scram-sha-256
+
+root@node1:~#  
+root@node1:~# systemctl restart postgresql
+root@node1:~#
+
+# Копируем публичный ключ на Barman:
+
+barman@barman:~$ vi /var/lib/barman/.ssh/authorized_keys
+barman@barman:~$ 
+barman@barman:~$ cat /var/lib/barman/.ssh/authorized_keys
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC1FhZo7finU72h/B3N8jiVAcvdbYONnpYHqCDUsyCIlL/ObDTzCm1ibgAHU4UTtiBXUV0ipGhqkyCPpUaCtfMi2MCmgyfdXYzx/72K2s4LG3tX8LK7qEMQLRS8rCR6XNeOIaHtUBtqHe/DO5+q/tWYY1J/RP4dup1kcaHOaLk8Uzts8W/Z6GYzTALqjDg05ICNSVWuYMGLX5TT0gaGxTG3h0J+ybInVwvnIr6q0npNKOp65JQ0L1G+5tlVJsVqULtHjBGJJktmf51iSG1H4Epr14MIZspgKo65eMdxg68NpTjjjVDybNUIWtoI1JGgTX0dUCZRzqbroS4waCrC426DSlbAxWQx49djP/bq3TcFf+fpYt5gtfDX5j/EFIc4ynjFMZvUZH3ibNPiPS9m/FdQPk6WX5lDQS1kVsFV9wXvBH5d3rmXzIsAHZ1G/Moi269F2oywk9LdJL4+Vf0nug3QqqqqDII8C90d5k2rD6KbzjPdQEIqBG8U5oA1+W9fOCKH97tVQc6rt/bhBrSLRMlvDBeQfzouQ5NFoTusBtmeFtGTKv//nzQJuF9vAsXYdMS48hnWvvpKotyeqLP1gDNI64dUh/6gu+Zzxyr4+NBIDFuG90KtfBawj37HP8HUjyXWmVklbRvsTrkWz1vo2bePlUdxVhEjsO+qn4QpqwYheQ== postgres@node1
+barman@barman:~$
+```
+
+На ВМ Barman устанавливаем Barman и PostgreSQL client , генерируем ключи для аутентификации по ключам при входе с Node1 на Barman под пользователем barman:
+
+```
+root@barman:~# apt install barman-cli barman postgresql
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following additional packages will be installed:
+  barman-cli-cloud libcommon-sense-perl libjson-perl libjson-xs-perl libllvm14 libpq5 libsensors-config libsensors5
+  libtypes-serialiser-perl postgresql-14 postgresql-client-14 postgresql-client-common postgresql-common python3-argcomplete
+  python3-barman python3-boto3 python3-botocore python3-dateutil python3-jmespath python3-psycopg2 python3-s3transfer ssl-cert
+  sysstat
+Suggested packages:
+  repmgr lm-sensors postgresql-doc postgresql-doc-14 python-psycopg2-doc isag
+The following NEW packages will be installed:
+  barman barman-cli barman-cli-cloud libcommon-sense-perl libjson-perl libjson-xs-perl libllvm14 libpq5 libsensors-config
+  libsensors5 libtypes-serialiser-perl postgresql postgresql-14 postgresql-client-14 postgresql-client-common postgresql-common
+  python3-argcomplete python3-barman python3-boto3 python3-botocore python3-dateutil python3-jmespath python3-psycopg2
+  python3-s3transfer ssl-cert sysstat
+0 upgraded, 26 newly installed, 0 to remove and 226 not upgraded.
+Need to get 47.8 MB of archives.
+After this operation, 230 MB of additional disk space will be used.
+Do you want to continue? [Y/n] y
+Get:1 http://us.archive.ubuntu.com/ubuntu jammy/universe amd64 python3-argcomplete all 1.8.1-1.5 [27.2 kB]
+Get:2 http://us.archive.ubuntu.com/ubuntu jammy/main amd64 python3-dateutil all 2.8.1-6 [78.4 kB]
+Get:3 http://us.archive.ubuntu.com/ubuntu jammy-updates/main amd64 libpq5 amd64 14.25-0ubuntu0.22.04.2 [160 kB]
+Get:4 http://us.archive.ubuntu.com/ubuntu jammy/main amd64 python3-psycopg2 amd64 2.9.2-1build2 [136 kB]
+<...>
+root@barman:~# 
+root@barman:~# su barman
+barman@barman:/root$ cd
+barman@barman:~$ ssh-keygen -t rsa -b 4096
+Generating public/private rsa key pair.
+Enter file in which to save the key (/var/lib/barman/.ssh/id_rsa): 
+Created directory '/var/lib/barman/.ssh'.
+Enter passphrase (empty for no passphrase): 
+Enter same passphrase again: 
+Your identification has been saved in /var/lib/barman/.ssh/id_rsa
+Your public key has been saved in /var/lib/barman/.ssh/id_rsa.pub
+The key fingerprint is:
+SHA256:thIoxcL0qJGUdh+ucEZhgXeAi2VMjwMqugaAlFMG4RA barman@barman
+The key's randomart image is:
++---[RSA 4096]----+
+|EO@B+            |
+|B%*X o           |
+|X+% O .          |
+|== * +           |
+|+ = o . S        |
+|.. o   o .       |
+|..    . .        |
+|.      .         |
+|                 |
++----[SHA256]-----+
+barman@barman:~$
+barman@barman:~$ cat ~/.ssh/id_rsa.pub
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC1XIQ86cjRN+E0DTmrvWqkWTsLjzGzcrhYhwhvttMbLqjOlwPGG60BAYJEEiSDTyJP59vqXIPHBRW+9NSQ6Ns+wg63Rh+xhH5/hvgAzHJfLNhm1sXi/hDWeKJT0zEPWLm97MTesiyONm48+77z3C76nMxNz9a1Vp42AyZtdepu17FDyoPtuoenUIeoVqLz/bVyWU6QaDerTNO1WQrTO3Oxeqy6GXn5xI2tQHTZzF1SuFOv87if5yNFXMZ7lXjLecNSYYhW0n8ZfJpTdIZAHw8gAWI31vzfzu2mmjsNmnwAOFjCh1afq4z3vXcIbtXZx1uUkFMuum+pqbjjfv9gzNBH3ru5Lnaac44cjDJUYDUZY/tZ5rD4RR8fUTQCcQ5wyQmVBFzx7x6QRM//Mk3gFILAwvPLdMnFWK2k9mgakcvWphCf/2odIrFv8RFjUDTUVWjVdBaaJBdVrOy+NfPddDy1zY3iUqk6c7FE6SEGzdXhoL0L1VUOsAGqDiM3ybhw7TG4fpAkb9o9jWd/UUhZ7QCZqF+dXPwuMgEmxlWpnOpEorHV1Bi85cGBt0DZ9v/f0bdidQ+eiGjrAPdEfkn5SO2pkn791fVbL5CX2SHpv1l317Gt1HDs2W9oh9HdFTtEYyX+AnGIfO9VAlolrHxXDs/mcgRFPiwHy404SlEe3+4sAw== barman@barman
+barman@barman:~$
+barman@barman:~$ vi ~/.pgpass
+barman@barman:~$ 
+barman@barman:~$ chmod 600 ~/.pgpass
+barman@barman:~$ ls -al ~/.pgpass
+-rw------- 1 barman barman 38 Dec 27 14:54 /var/lib/barman/.pgpass
+barman@barman:~$ 
+barman@barman:/root$ cat ~/.pgpass
+192.168.57.11:5432:*:barman:Otus2022!
+barman@barman:/root$
+
+
+# Копируем публичный ключ на Node1:
+
+postgres@node1:~$ vi /var/lib/postgresql/.ssh/authorized_keys
+postgres@node1:~$
+postgres@node1:~$ cat /var/lib/postgresql/.ssh/authorized_keys
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC1XIQ86cjRN+E0DTmrvWqkWTsLjzGzcrhYhwhvttMbLqjOlwPGG60BAYJEEiSDTyJP59vqXIPHBRW+9NSQ6Ns+wg63Rh+xhH5/hvgAzHJfLNhm1sXi/hDWeKJT0zEPWLm97MTesiyONm48+77z3C76nMxNz9a1Vp42AyZtdepu17FDyoPtuoenUIeoVqLz/bVyWU6QaDerTNO1WQrTO3Oxeqy6GXn5xI2tQHTZzF1SuFOv87if5yNFXMZ7lXjLecNSYYhW0n8ZfJpTdIZAHw8gAWI31vzfzu2mmjsNmnwAOFjCh1afq4z3vXcIbtXZx1uUkFMuum+pqbjjfv9gzNBH3ru5Lnaac44cjDJUYDUZY/tZ5rD4RR8fUTQCcQ5wyQmVBFzx7x6QRM//Mk3gFILAwvPLdMnFWK2k9mgakcvWphCf/2odIrFv8RFjUDTUVWjVdBaaJBdVrOy+NfPddDy1zY3iUqk6c7FE6SEGzdXhoL0L1VUOsAGqDiM3ybhw7TG4fpAkb9o9jWd/UUhZ7QCZqF+dXPwuMgEmxlWpnOpEorHV1Bi85cGBt0DZ9v/f0bdidQ+eiGjrAPdEfkn5SO2pkn791fVbL5CX2SHpv1l317Gt1HDs2W9oh9HdFTtEYyX+AnGIfO9VAlolrHxXDs/mcgRFPiwHy404SlEe3+4sAw== barman@barman
+postgres@node1:~$ 
+
+
+# После этого проверяем доступ с Barman к PostgreSQL серверу под пользователем barman без ввода пароля :
+
+barman@barman:~$ psql -h 192.168.57.11 -U barman -d postgres
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=> \q
+barman@barman:~$ 
+barman@barman:~$ psql -h 192.168.57.11 -U barman -c "IDENTIFY_SYSTEM" replication=1
+      systemid       | timeline |  xlogpos  | dbname 
+---------------------+----------+-----------+--------
+ 7723911270297575254 |        1 | 0/303D550 | 
+(1 row)
+
+barman@barman:~$
+
+```
+
+На хосте Barman создаём файлы конфигураций (владельцем конфигураций является пользователь barman):
+
+```
+barman@barman:/root$ cat /etc/barman.conf
+ [barman]
+#Указываем каталог, в котором будут храниться бекапы
+barman_home = /var/lib/barman
+#Указываем каталог, в котором будут храниться файлы конфигурации бекапов
+configuration_files_directory = /etc/barman.d
+#пользователь, от которого будет запускаться barman
+barman_user = barman
+#расположение файла с логами
+log_file = /var/log/barman/barman.log
+#Используемый тип сжатия
+compression = gzip
+#Используемый метод бекапа
+backup_method = rsync
+archiver = on
+retention_policy = REDUNDANCY 3
+immediate_checkpoint = true
+#Глубина архива
+last_backup_maximum_age = 4 DAYS
+minimum_redundancy = 1
+barman@barman:/root$ 
+barman@barman:/root$ ls -al /etc/barman.conf
+-rw-r--r-- 1 barman barman 816 Dec 27 14:59 /etc/barman.conf
+barman@barman:/root$
+barman@barman:/root$
+barman@barman:/root$ cat /etc/barman.d/node1.conf
+[node1]
+#Описание задания
+description = "backup node1"
+#Команда подключения к хосту node1
+ssh_command = ssh postgres@192.168.57.11 
+#Команда для подключения к postgres-серверу
+conninfo = host=192.168.57.11 user=barman port=5432 dbname=postgres
+retention_policy_mode = auto
+retention_policy = RECOVERY WINDOW OF 7 days
+wal_retention_policy = main
+streaming_archiver=on
+#Указание префикса, который будет использоваться как $PATH на хосте node1
+path_prefix = /usr/pgsql-14/bin/
+#настройки слота
+create_slot = auto
+slot_name = node1
+#Команда для потоковой передачи от postgres-сервера
+streaming_conninfo = host=192.168.57.11 user=barman 
+#Тип выполняемого бекапа
+backup_method = postgres
+archiver = off
+barman@barman:/root$ 
+barman@barman:/root$ ls -al /etc/barman.d/node1.conf
+-rw-r--r-- 1 barman barman 890 Dec 27 15:34 /etc/barman.d/node1.conf
+barman@barman:/root$ 
+
+```
+
+### 4.1 Проверяем создание бэкапов и восстановление из них
+
+```
+root@barman:~# barman switch-wal node1
+The WAL file 000000010000000000000003 has been closed on server 'node1'
+root@barman:~# 
+root@barman:~# barman check node1
+Server node1:
+	PostgreSQL: OK
+	superuser or standard user with backup privileges: OK
+	PostgreSQL streaming: OK
+	wal_level: OK
+	replication slot: OK
+	directories: OK
+	retention policy settings: OK
+	backup maximum age: FAILED (interval provided: 4 days, latest backup age: No available backups)
+	backup minimum size: OK (0 B)
+	wal maximum age: OK (no last_wal_maximum_age provided)
+	wal size: OK (0 B)
+	compression settings: OK
+	failed backups: OK (there are 0 failed backups)
+	minimum redundancy requirements: FAILED (have 0 backups, expected at least 1)
+	pg_basebackup: OK
+	pg_basebackup compatible: OK
+	pg_basebackup supports tablespaces mapping: OK
+	systemid coherence: OK (no system Id stored on disk)
+	pg_receivexlog: OK
+	pg_receivexlog compatible: OK
+	receive-wal running: OK
+	archiver errors: OK
+root@barman:~# 
+root@barman:~# barman cron
+Starting WAL archiving for server node1
+root@barman:~#
+```
+
+На PostgreSQL создаём дополнительную базу данных и в ней создаём таблицу с записью:
+
+```
+root@node1:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# CREATE DATABASE otus;
+CREATE DATABASE
+postgres=# 
+postgres=# \c otus
+You are now connected to database "otus" as user "postgres".
+otus=# 
+otus=# CREATE TABLE test (id int, name varchar(30));
+CREATE TABLE
+otus=# 
+otus=# INSERT INTO test VALUES (1, 'alex'); 
+INSERT 0 1
+otus=# 
+otus=# select * from test;
+ id | name 
+----+------
+  1 | alex
+(1 row)
+
+otus=# \q
+root@node1:~# 
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ otus      | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ otus_test | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(5 rows)
+
+postgres=#
+```
+
+После этого на хосте Barman создаём бэкап кластера PosgreSQL хоста Node1:
+
+```
+root@barman:~# barman backup node1
+Starting backup using postgres method for server node1 in /var/lib/barman/node1/base/20261227T150909
+Backup start at LSN: 0/4000148 (000000010000000000000004, 00000148)
+Starting backup copy via pg_basebackup for 20261227T150909
+WARNING: pg_basebackup does not copy the PostgreSQL configuration files that reside outside PGDATA. Please manually backup the following files:
+	/etc/postgresql/14/main/postgresql.conf
+	/etc/postgresql/14/main/pg_hba.conf
+	/etc/postgresql/14/main/pg_ident.conf
+
+Copy done (time: 3 seconds)
+Finalising the backup.
+This is the first backup for server node1
+WAL segments preceding the current backup have been found:
+	000000010000000000000003 from server node1 has been removed
+Backup size: 42.1 MiB
+Backup end at LSN: 0/6000000 (000000010000000000000005, 00000000)
+Backup completed (start time: 2026-12-27 15:09:09.836562, elapsed time: 4 seconds)
+Processing xlog segments from streaming for node1
+	000000010000000000000004
+	000000010000000000000005
+root@barman:~#
+```
+
+Затем на хосте Node1 в PostgreSQL server удаляем ранее созданные базы данных:
+
+```
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ otus      | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ otus_test | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(5 rows)
+
+postgres=# 
+postgres=# DROP DATABASE otus;
+DROP DATABASE
+postgres=# 
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ otus_test | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(4 rows)
+
+postgres=# DROP DATABASE otus_test;
+DROP DATABASE
+postgres=# 
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(3 rows)
+
+postgres=# 
+```
+
+После удаления баз данных восстанавливаем кластер на Node1 из ранее сделанного бэкапа на хосте Barman:
+
+```
+root@barman:~# barman list-backup node1
+node1 20261227T150909 - Sun Dec 27 12:09:13 2026 - Size: 42.2 MiB - WAL Size: 0 B
+root@barman:~# 
+root@barman:~# barman recover node1 20261227T150909 /var/lib/postgresql/14/main/ --remote-ssh-comman "ssh postgres@192.168.57.11"
+The authenticity of host '192.168.57.11 (192.168.57.11)' can't be established.
+ED25519 key fingerprint is SHA256:CifvuKnCFUxaTaHjJPvXJRQcfQVeROGRu5rhIY1FQYs.
+This key is not known by any other names
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Starting remote restore for server node1 using backup 20261227T150909
+Destination directory: /var/lib/postgresql/14/main/
+Remote command: ssh postgres@192.168.57.11
+Copying the base backup.
+Copying required WAL segments.
+Generating archive status files
+Identify dangerous settings in destination directory.
+
+WARNING
+The following configuration files have not been saved during backup, hence they have not been restored.
+You need to manually restore them in order to start the recovered PostgreSQL instance:
+
+    postgresql.conf
+    pg_hba.conf
+    pg_ident.conf
+
+Recovery completed (start time: 2026-12-27 15:14:55.332437, elapsed time: 11 seconds)
+
+Your PostgreSQL server has been successfully prepared for recovery!
+root@barman:~#
+```
+
+Наконец, после восстановления кластера баз данных на Node1 перезагружаем PostgreSQL server, после этого
+проверяем успешное восстановление ранее удалённых баз данных и таблиц:
+
+```
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(3 rows)
+
+postgres=# \q
+root@node1:~# 
+root@node1:~# systemctl restart postgresql
+root@node1:~# 
+root@node1:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# \l
+                                  List of databases
+   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
+-----------+----------+----------+-------------+-------------+-----------------------
+ otus      | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ otus_test | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
+ template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+ template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
+           |          |          |             |             | postgres=CTc/postgres
+(5 rows)
+
+postgres=# 
+postgres=# \q
+root@node1:~#
+```
+
+**Вывод:** бэкап кластера PosgreSQL Node1 с помощью утилиты Barman успешно создан на ВМ Barman, 
+кластер баз данных PosgreSQL Node1 успешно восстановлен из бэкапа.
