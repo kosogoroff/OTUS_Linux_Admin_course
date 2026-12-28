@@ -540,17 +540,6 @@ otus_test=# select * from test;
 otus_test=# 
 otus_test=# select * from pg_stat_replication;
 otus_test=# 
-otus_test=# select * from pg_stat_replication\G
-invalid command \G
-Try \? for help.
-otus_test-# 
-otus_test-# select * from pg_stat_replication;
-ERROR:  syntax error at or near "select"
-LINE 2: select * from pg_stat_replication;
-        ^
-otus_test=# 
-otus_test=# select * from pg_stat_replication;
-otus_test=# 
 otus_test=# \x on
 Expanded display is on.
 otus_test=# select * from pg_stat_replication;
@@ -1179,3 +1168,1218 @@ root@node1:~#
 
 **Вывод:** бэкап кластера PosgreSQL Node1 с помощью утилиты Barman успешно создан на ВМ Barman, 
 кластер баз данных PosgreSQL Node1 успешно восстановлен из бэкапа.
+
+
+## 5. Конфигурирование репликации и бэкапа с помощью провизионинга ansible
+
+### 5.1 Файлы проекта 
+
+Ниже представлены файлы для создания ВМ средствами vagrant и конфигурирования всех вышепересисленных действия с помощью ansible
+
+Общая структура проекта представлена ниже (стандартными командами ansible 'ansible-galaxy init <имя_роли>' созданы 3 роли
+install_postgres , postgres_replication , install_barman):
+
+```
+[admin_insta11@mv334 postgresql_lab]$ tree
+.
+├── ansible
+│   ├── hosts
+│   ├── install_barman
+│   │   ├── defaults
+│   │   │   └── main.yml
+│   │   ├── handlers
+│   │   │   └── main.yml
+│   │   ├── meta
+│   │   │   └── main.yml
+│   │   ├── README.md
+│   │   ├── tasks
+│   │   │   └── main.yml
+│   │   ├── templates
+│   │   │   ├── barman.conf.j2
+│   │   │   └── node1.conf.j2
+│   │   ├── tests
+│   │   │   ├── inventory
+│   │   │   └── test.yml
+│   │   └── vars
+│   │       └── main.yml
+│   ├── install_postgres
+│   │   ├── defaults
+│   │   │   └── main.yml
+│   │   ├── handlers
+│   │   │   └── main.yml
+│   │   ├── meta
+│   │   │   └── main.yml
+│   │   ├── README.md
+│   │   ├── tasks
+│   │   │   └── main.yml
+│   │   ├── tests
+│   │   │   ├── inventory
+│   │   │   └── test.yml
+│   │   └── vars
+│   │       └── main.yml
+│   ├── postgres_replication
+│   │   ├── defaults
+│   │   │   └── main.yml
+│   │   ├── handlers
+│   │   │   └── main.yml
+│   │   ├── meta
+│   │   │   └── main.yml
+│   │   ├── README.md
+│   │   ├── tasks
+│   │   │   └── main.yml
+│   │   ├── templates
+│   │   │   ├── pg_hba.conf.j2
+│   │   │   └── postgresql.conf.j2
+│   │   ├── tests
+│   │   │   ├── inventory
+│   │   │   └── test.yml
+│   │   └── vars
+│   │       └── main.yml
+│   └── provision.yml
+└── Vagrantfile
+
+24 directories, 31 files
+```
+
+### 5.1.1 Основные файлы vagrant и ansible
+
+Ниже приведены:
+
+- Vagrantfile - для создания трёх ВМ и запуска провизионинга ansible;
+
+- provision.yml - основной плейбук для запуска трёх ролей;
+
+- hosts - файл инвентаря 
+
+```
+[admin_insta11@mv334 postgresql_lab]$ cat Vagrantfile 
+# Описание параметров ВМ
+BOX_NAME = ENV['VAGRANT_BOX'] || 'ubuntu/jammy64'
+
+MACHINES = {
+  # Имя DV "pam"
+  :node1 => {
+        # VM box
+        :box_name => BOX_NAME,
+        # Имя VM
+        :vm_name => "node1",
+        # Количество ядер CPU
+        :cpus => 2,
+        # Указываем количество ОЗУ (В Мегабайтах)
+        :memory => 2048,
+        # Указываем IP-адрес для ВМ
+        :ip => "192.168.57.11",
+  },
+  :node2 => {
+        :box_name => BOX_NAME,
+        :vm_name => "node2",
+        :cpus => 2,
+        :memory => 2048,
+        :ip => "192.168.57.12",
+
+  },
+  :barman => {
+        :box_name => BOX_NAME,
+        :vm_name => "barman",
+        :cpus => 1,
+        :memory => 2048,
+        :ip => "192.168.57.13",
+
+  },
+
+}
+
+Vagrant.configure("2") do |config|
+
+  MACHINES.each do |boxname, boxconfig|
+    
+    config.vm.define boxname do |box|
+   
+      box.vm.box = boxconfig[:box_name]
+      box.vm.host_name = boxconfig[:vm_name]
+      box.vm.network "private_network", ip: boxconfig[:ip]
+      box.vm.provider "virtualbox" do |v|
+        v.memory = boxconfig[:memory]
+        v.cpus = boxconfig[:cpus]
+      end
+
+      # Запуск ansible-playbook
+      if boxconfig[:vm_name] == "barman"
+       box.vm.provision "ansible" do |ansible|
+        ansible.playbook = "ansible/provision.yml"
+        ansible.inventory_path = "ansible/hosts"
+        ansible.host_key_checking = "false"
+        ansible.limit = "all"
+       end
+      end
+    end
+  end
+end
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/provision.yml 
+- name: Postgres
+  hosts: all
+  become: yes
+  tasks:
+  #Устанавливаем vim и telnet (для более удобной работы с хостами)
+  - name: install base tools
+    apt:
+      name:
+        - vim
+        - telnet
+      state: present
+      update_cache: true
+
+#Запуск ролей install_postgres и postgres_replication на хостах node1 и node2
+- name: install postgres 14 and set up replication
+  hosts: node1,node2
+  become: yes
+  roles:
+   - install_postgres
+   - postgres_replication
+
+#Запуск роли install_barman на всех хостах
+- name: set up backup
+  hosts: all
+  become: yes
+  roles:
+   - install_barman
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/hosts
+[servers]
+node1 ansible_host=192.168.57.11 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/node1/virtualbox/private_key 
+node2 ansible_host=192.168.57.12 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/node2/virtualbox/private_key 
+barman ansible_host=192.168.57.13 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/barman/virtualbox/private_key
+[admin_insta11@mv334 postgresql_lab]$ 
+
+```
+
+
+### 5.1.2 Файлы роли install_postgres
+
+Ниже приведены файлы для роли install_postgres:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/install_postgres/tasks/main.yml 
+---  
+  # Устанавливаем postgresql14-server
+  - name: install postgresql-server 14
+    apt: 
+      name: 
+          - postgresql 
+          - postgresql-contrib
+      state: present
+      update_cache: true
+  
+  # Запускаем postgresql-14
+  - name: enable and start service
+    service:
+      name: postgresql
+      state: started
+      enabled: true
+```
+
+
+### 5.1.3 Файлы роли postgres_replication
+
+Ниже приведены файлы для роли postgres_replication:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/install_postgres/tasks/main.yml 
+---  
+  # Устанавливаем postgresql14-server
+  - name: install postgresql-server 14
+    apt: 
+      name: 
+          - postgresql 
+          - postgresql-contrib
+      state: present
+      update_cache: true
+  
+  # Запускаем postgresql-14
+  - name: enable and start service
+    service:
+      name: postgresql
+      state: started
+      enabled: true
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/postgres_replication/defaults/main.yml 
+---
+# defaults file for postgres_replicationz
+replicator_password: 'Otus2022!'
+master_ip: '192.168.57.11'
+slave_ip: '192.168.57.12'
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/postgres_replication/templates/postgresql.conf.j2 
+#Указываем ip-адреса, на которых postgres будет слушать трафик на порту 5432 (параметр port)
+listen_addresses = 'localhost, {{ ansible_host }}'
+#Указываем порт порт postgres
+port = 5432 
+#Устанавливаем максимально 100 одновременных подключений
+max_connections = 100
+data_directory = '/var/lib/postgresql/14/main'
+hba_file = '/etc/postgresql/14/main/pg_hba.conf'
+ident_file = '/etc/postgresql/14/main/pg_ident.conf'
+external_pid_file = '/var/run/postgresql/14-main.pid'
+log_directory = 'log' 
+log_filename = 'postgresql-%a.log' 
+log_rotation_age = 1d 
+log_rotation_size = 0 
+log_truncate_on_rotation = on 
+max_wal_size = 1GB
+min_wal_size = 80MB
+log_line_prefix = '%m [%p] ' 
+#Указываем часовой пояс для Москвы
+log_timezone = 'UTC+3'
+timezone = 'UTC+3'
+datestyle = 'iso, mdy'
+lc_messages = 'en_US.UTF-8'
+lc_monetary = 'en_US.UTF-8' 
+lc_numeric = 'en_US.UTF-8' 
+lc_time = 'en_US.UTF-8' 
+default_text_search_config = 'pg_catalog.english'
+#можно или нет подключаться к postgresql для выполнения запросов в процессе восстановления; 
+hot_standby = on
+#Включаем репликацию
+wal_level = replica
+#Количество планируемых слейвов
+max_wal_senders = 3
+#Максимальное количество слотов репликации
+max_replication_slots = 3
+#будет ли сервер slave сообщать мастеру о запросах, которые он выполняет.
+hot_standby_feedback = on
+#Включаем использование зашифрованных паролей
+password_encryption = scram-sha-256
+[admin_insta11@mv334 postgresql_lab]$
+[admin_insta11@mv334 postgresql_lab]$
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/postgres_replication/templates/pg_hba.conf.j2 
+# TYPE  DATABASE        USER            ADDRESS                 METHOD
+# "local" is for Unix domain socket connections only
+local   all                  all                                                peer
+# IPv4 local connections:
+host    all                  all             127.0.0.1/32              scram-sha-256
+# IPv6 local connections:
+host    all                  all             ::1/128                       scram-sha-256
+# Allow replication connections from localhost, by a user with the
+# replication privilege.
+local   replication      all                                                peer
+host    replication     all             127.0.0.1/32               scram-sha-256
+host    replication     all             ::1/128                        scram-sha-256
+host    replication     replication     {{ master_ip }}/32        scram-sha-256
+host    replication     replication     {{ slave_ip }}/32        scram-sha-256
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/postgres_replication/tasks/main.yml 
+---
+# Установка python-пакетов для модулей psql
+  - name: install base tools
+    apt:
+      name:
+        - python3-pexpect
+        - python3-psycopg2
+      state: present
+      update_cache: true
+
+# Установка пакета acl с setfacl, иначе следующая задача завершается с ошибкой
+  - name: install acl for become_user
+    apt:
+      name: acl
+      state: present
+
+  - name: ensure postgresql is running on node1
+    service:
+      name: postgresql
+      state: started
+    when: (ansible_hostname == "node1")
+
+#CREATE USER replicator WITH REPLICATION Encrypted PASSWORD 'Otus2022!';
+  - name: Create replicator user
+    become_user: postgres
+    postgresql_user:
+      name: replication
+      password: '{{ replicator_password }}'
+      role_attr_flags: REPLICATION 
+    ignore_errors: true
+    when: (ansible_hostname == "node1")
+
+  #Останавливаем postgresql-14 на хосте node2
+  - name: stop postgresql-server on node2
+    service: 
+      name: postgresql
+      state: stopped
+    when: (ansible_hostname == "node2")
+
+  #Копируем конфигурационный файл postgresql.conf
+  - name: copy postgresql.conf
+    template:
+      src: postgresql.conf.j2
+      dest: /etc/postgresql/14/main/postgresql.conf
+      owner: postgres
+      group: postgres
+      mode: '0600'
+    when: (ansible_hostname == "node1")
+  
+  #Копируем конфигурационный файл pg_hba.conf
+  - name: copy pg_hba.conf
+    template:
+      src: pg_hba.conf.j2
+      dest: /etc/postgresql/14/main/pg_hba.conf
+      owner: postgres
+      group: postgres
+      mode: '0600'
+    when: (ansible_hostname == "node1")
+   #Перезапускаем службу  postgresql-14
+  - name: restart postgresql-server on node1
+    service: 
+      name: postgresql
+      state: restarted
+    when: (ansible_hostname == "node1")
+
+  #Удаляем содержимое каталога /var/lib/postgresql/14/main/
+  - name: Remove files from data catalog
+    file:
+      path: /var/lib/postgresql/14/main/
+      state: absent
+    when: (ansible_hostname == "node2")
+
+  #Копируем данные с node1 на node2
+  - name: copy files from master to slave
+    become_user: postgres
+    expect:
+      command: 'pg_basebackup -h {{ master_ip }} -U  replication -p 5432 -D /var/lib/postgresql/14/main/ -R -P'
+      responses: 
+        '.*Password*': "{{ replicator_password }}"
+    when: (ansible_hostname == "node2")
+
+  #Копируем конфигурационный файл postgresql.conf
+  - name: copy postgresql.conf
+    template:
+      src: postgresql.conf.j2
+      dest:  /etc/postgresql/14/main/postgresql.conf
+      owner: postgres
+      group: postgres
+      mode: '0600'
+    when: (ansible_hostname == "node2")
+
+  #Копируем конфигурационный файл pg_hba.conf
+  - name: copy pg_hba.conf
+    template:
+      src: pg_hba.conf.j2
+      dest:  /etc/postgresql/14/main/pg_hba.conf
+      owner: postgres
+      group: postgres
+      mode: '0600'
+    when: (ansible_hostname == "node2")
+   
+  #Запускаем службу postgresql-14 на хосте node2
+  - name: start postgresql-server on node2
+    service: 
+      name: postgresql
+      state: started
+    when: (ansible_hostname == "node2")
+[admin_insta11@mv334 postgresql_lab]$ 
+```
+
+
+### 5.1.4 Файлы роли install_barman
+
+Ниже приведены файлы для роли install_barman:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/install_barman/templates/.pgpass.j2 
+{{ master_ip }}:5432:*:{{ barman_user }}:{{ barman_user_password }}
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/install_barman/templates/barman.conf.j2 
+ [barman]
+#Указываем каталог, в котором будут храниться бекапы
+barman_home = /var/lib/barman
+#Указываем каталог, в котором будут храниться файлы конфигурации бекапов
+configuration_files_directory = /etc/barman.d
+#пользователь, от которого будет запускаться barman
+barman_user = {{ barman_user }}
+#расположение файла с логами
+log_file = /var/log/barman/barman.log
+#Используемый тип сжатия
+compression = gzip
+#Используемый метод бекапа
+backup_method = rsync
+archiver = on
+retention_policy = REDUNDANCY 3
+immediate_checkpoint = true
+#Глубина архива
+last_backup_maximum_age = 4 DAYS
+minimum_redundancy = 1
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/install_barman/templates/node1.conf.j2 
+[node1]
+#Описание задания
+description = "backup node1"
+#Команда подключения к хосту node1
+ssh_command = ssh {{ master_user }}@{{ master_ip }} 
+#Команда для подключения к postgres-серверу
+conninfo = host={{ master_ip }} user={{ barman_user }} port=5432 dbname=postgres
+retention_policy_mode = auto
+retention_policy = RECOVERY WINDOW OF 7 days
+wal_retention_policy = main
+streaming_archiver=on
+#Указание префикса, который будет использоваться как $PATH на хосте node1
+path_prefix = /usr/pgsql-14/bin/
+#настройки слота
+create_slot = auto
+slot_name = node1
+#Команда для потоковой передачи от postgres-сервера
+streaming_conninfo = host={{ master_ip }} user={{ barman_user }}
+#Тип выполняемого бекапа
+backup_method = postgres
+archiver = off
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ 
+[admin_insta11@mv334 postgresql_lab]$ cat ansible/install_barman/tasks/main.yml 
+---
+# Установка необходимых пакетов для работы с postgres и пользователями
+  - name: install base tools
+    apt:
+      name:
+        - python3-pexpect
+        - python3-psycopg2
+        - bash-completion 
+        - wget 
+      state: present
+      update_cache: true
+
+  - name: install acl for become_user
+    apt:
+      name: acl
+      state: present
+
+  #  Установка пакетов barman и postgresql-client на сервер barman 
+  - name: install barman and postgresql packages on barman
+    apt:
+      name:
+        - barman
+        - barman-cli
+        - postgresql
+      state: present
+      update_cache: true
+    when: (ansible_hostname == "barman")
+
+ #  Установка пакетов barman-cli на серверах node1 и node2 
+  - name: install barman-cli and postgresql packages on nodes
+    apt:
+      name:
+        - barman-cli
+      state: present
+      update_cache: true
+    when: (ansible_hostname != "barman")
+
+#  Генерируем SSH-ключ для пользователя postgres на хосте node1
+  - name: generate SSH key for postgres
+    user:
+      name: postgres
+      generate_ssh_key: yes
+      ssh_key_type: rsa
+      ssh_key_bits: 4096
+      force: no
+    when: (ansible_hostname == "node1")
+ 
+#  Генерируем SSH-ключ для пользователя barman на хосте barman
+  - name: generate SSH key for barman
+    user:
+      name: barman
+      uid: 994
+      shell: /bin/bash
+      generate_ssh_key: yes
+      ssh_key_type: rsa
+      ssh_key_bits: 4096
+      force: no
+    when: (ansible_hostname == "barman")
+
+  #  Забираем содержимое открытого ключа postgres c хоста node1
+  - name: fetch all public ssh keys node1
+    shell: cat /var/lib/postgresql/.ssh/id_rsa.pub
+    register: ssh_keys
+    when: (ansible_hostname == "node1")
+
+  #  Копируем ключ с barman на node1
+  - name: transfer public key to barman
+    delegate_to: barman
+    authorized_key:
+      key: "{{ ssh_keys.stdout }}"
+      comment: "{{ansible_hostname}}"
+      user: barman
+    when: (ansible_hostname == "node1")
+
+  #  Забираем содержимое открытого ключа barman c хоста barman 
+  - name: fetch all public ssh keys barman
+    shell: cat /var/lib/barman/.ssh/id_rsa.pub
+    register: ssh_keys
+    when: (ansible_hostname == "barman")
+
+ #  Копируем ключ с node1 на barman
+  - name: transfer public key to barman
+    delegate_to: node1
+    authorized_key:
+      key: "{{ ssh_keys.stdout }}"
+      comment: "{{ansible_hostname}}"
+      user: postgres
+    when: (ansible_hostname == "barman")
+
+  #CREATE USER barman SUPERUSER;
+  - name: Create barman user
+    become_user: postgres
+    postgresql_user:
+      name: barman
+      password: '{{ barman_user_password }}'
+      role_attr_flags: SUPERUSER 
+    ignore_errors: true
+    when: (ansible_hostname == "node1")
+
+   # Добавляем разрешения для подключения с хоста barman
+  - name: Add permission for barman
+    lineinfile:
+      path: /etc/postgresql/14/main/pg_hba.conf
+      line: 'host    all   {{ barman_user }}    {{ barman_ip }}/32    scram-sha-256'
+    when: (ansible_hostname == "node1") or
+          (ansible_hostname == "node2") 
+
+  # Добавляем разрешения для подключения с хоста barman
+  - name: Add permission for barman
+    lineinfile:
+      path: /etc/postgresql/14/main/pg_hba.conf
+      line: 'host    replication   {{ barman_user }}    {{ barman_ip }}/32    scram-sha-256'
+    when: (ansible_hostname == "node1") or
+          (ansible_hostname == "node2") 
+
+  # Перезагружаем службу postgresql-server
+  - name: restart postgresql-server on node1
+    service: 
+      name: postgresql
+      state: restarted
+    when: (ansible_hostname == "node1")
+
+  # Создаём БД otus;
+  - name: Create DB for backup
+    become_user: postgres
+    postgresql_db:
+      name: otus
+      encoding: UTF-8
+      template: template0
+      state: present
+    when: (ansible_hostname == "node1")
+
+  # Создаем таблицу test1 в БД otus;
+  - name: Add tables to otus_backup
+    become_user: postgres
+    postgresql_table:
+      db: otus
+      name: test1
+      state: present
+    when: (ansible_hostname == "node1")
+
+  # Копируем файл .pgpass
+  - name: copy .pgpass
+    template:
+      src: .pgpass.j2
+      dest: /var/lib/barman/.pgpass
+      owner: barman
+      group: barman
+      mode: '0600'
+    when: (ansible_hostname == "barman")
+
+  # Копируем файл barman.conf
+  - name: copy barman.conf
+    template:
+      src: barman.conf.j2
+      dest: /etc/barman.conf 
+      owner: barman
+      group: barman
+      mode: '0755'
+    when: (ansible_hostname == "barman")
+
+ # Копируем файл node1.conf
+  - name: copy node1.conf
+    template:
+      src: node1.conf.j2
+      dest: /etc/barman.d/node1.conf
+      owner: barman
+      group: barman
+      mode: '0755'
+    when: (ansible_hostname == "barman")
+
+  - name: barman cron
+    become_user: barman
+    command: barman cron
+    when: (ansible_hostname == "barman")
+
+  - name: barman switch-wal node1
+    become_user: barman
+    shell: barman switch-wal node1 --force --archive
+    when: (ansible_hostname == "barman")
+
+  - name: barman cron after switch
+    become_user: barman
+    shell: barman cron
+    when: (ansible_hostname == "barman")
+[admin_insta11@mv334 postgresql_lab]$ 
+```
+
+Поле запуска ВМ успешно создаются и конфигурируются:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ VAGRANT_BOX=ubuntu-22.04-virtualbox vagrant up
+Bringing machine 'node1' up with 'virtualbox' provider...
+Bringing machine 'node2' up with 'virtualbox' provider...
+Bringing machine 'barman' up with 'virtualbox' provider...
+==> node1: Importing base box 'ubuntu-22.04-virtualbox'...
+==> node1: Matching MAC address for NAT networking...
+==> node1: Setting the name of the VM: postgresql_lab_node1_1798439035772_84590
+==> node1: Clearing any previously set network interfaces...
+==> node1: Preparing network interfaces based on configuration...
+    node1: Adapter 1: nat
+    node1: Adapter 2: hostonly
+==> node1: Forwarding ports...
+    node1: 22 (guest) => 2222 (host) (adapter 1)
+==> node1: Running 'pre-boot' VM customizations...
+==> node1: Booting VM...
+==> node1: Waiting for machine to boot. This may take a few minutes...
+    node1: SSH address: 127.0.0.1:2222
+    node1: SSH username: vagrant
+    node1: SSH auth method: private key
+    node1: Warning: Connection reset. Retrying...
+    node1: 
+    node1: Vagrant insecure key detected. Vagrant will automatically replace
+    node1: this with a newly generated keypair for better security.
+    node1: 
+    node1: Inserting generated public key within guest...
+    node1: Removing insecure key from the guest if it's present...
+    node1: Key inserted! Disconnecting and reconnecting using new SSH key...
+==> node1: Machine booted and ready!
+==> node1: Checking for guest additions in VM...
+    node1: The guest additions on this VM do not match the installed version of
+    node1: VirtualBox! In most cases this is fine, but in rare cases it can
+    node1: prevent things such as shared folders from working properly. If you see
+    node1: shared folder errors, please make sure the guest additions within the
+    node1: virtual machine match the version of VirtualBox you have installed on
+    node1: your host and reload your VM.
+    node1: 
+    node1: Guest Additions Version: 7.2.4
+    node1: VirtualBox Version: 7.1
+==> node1: Setting hostname...
+==> node1: Configuring and enabling network interfaces...
+==> node1: Mounting shared folders...
+    node1: /home/admin_insta11/postgresql_lab => /vagrant
+==> node2: Importing base box 'ubuntu-22.04-virtualbox'...
+==> node2: Matching MAC address for NAT networking...
+==> node2: Setting the name of the VM: postgresql_lab_node2_1798439134206_75651
+==> node2: Fixed port collision for 22 => 2222. Now on port 2200.
+==> node2: Clearing any previously set network interfaces...
+==> node2: Preparing network interfaces based on configuration...
+    node2: Adapter 1: nat
+    node2: Adapter 2: hostonly
+==> node2: Forwarding ports...
+    node2: 22 (guest) => 2200 (host) (adapter 1)
+==> node2: Running 'pre-boot' VM customizations...
+==> node2: Booting VM...
+==> node2: Waiting for machine to boot. This may take a few minutes...
+    node2: SSH address: 127.0.0.1:2200
+    node2: SSH username: vagrant
+    node2: SSH auth method: private key
+    node2: 
+    node2: Vagrant insecure key detected. Vagrant will automatically replace
+    node2: this with a newly generated keypair for better security.
+    node2: 
+    node2: Inserting generated public key within guest...
+    node2: Removing insecure key from the guest if it's present...
+    node2: Key inserted! Disconnecting and reconnecting using new SSH key...
+==> node2: Machine booted and ready!
+==> node2: Checking for guest additions in VM...
+    node2: The guest additions on this VM do not match the installed version of
+    node2: VirtualBox! In most cases this is fine, but in rare cases it can
+    node2: prevent things such as shared folders from working properly. If you see
+    node2: shared folder errors, please make sure the guest additions within the
+    node2: virtual machine match the version of VirtualBox you have installed on
+    node2: your host and reload your VM.
+    node2: 
+    node2: Guest Additions Version: 7.2.4
+    node2: VirtualBox Version: 7.1
+==> node2: Setting hostname...
+==> node2: Configuring and enabling network interfaces...
+==> node2: Mounting shared folders...
+    node2: /home/admin_insta11/postgresql_lab => /vagrant
+==> barman: Importing base box 'ubuntu-22.04-virtualbox'...
+==> barman: Matching MAC address for NAT networking...
+==> barman: Setting the name of the VM: postgresql_lab_barman_1798439227340_46902
+==> barman: Fixed port collision for 22 => 2222. Now on port 2201.
+==> barman: Clearing any previously set network interfaces...
+==> barman: Preparing network interfaces based on configuration...
+    barman: Adapter 1: nat
+    barman: Adapter 2: hostonly
+==> barman: Forwarding ports...
+    barman: 22 (guest) => 2201 (host) (adapter 1)
+==> barman: Running 'pre-boot' VM customizations...
+==> barman: Booting VM...
+==> barman: Waiting for machine to boot. This may take a few minutes...
+    barman: SSH address: 127.0.0.1:2201
+    barman: SSH username: vagrant
+    barman: SSH auth method: private key
+    barman: Warning: Connection reset. Retrying...
+    barman: Warning: Remote connection disconnect. Retrying...
+    barman: 
+    barman: Vagrant insecure key detected. Vagrant will automatically replace
+    barman: this with a newly generated keypair for better security.
+    barman: 
+    barman: Inserting generated public key within guest...
+    barman: Removing insecure key from the guest if it's present...
+    barman: Key inserted! Disconnecting and reconnecting using new SSH key...
+==> barman: Machine booted and ready!
+==> barman: Checking for guest additions in VM...
+    barman: The guest additions on this VM do not match the installed version of
+    barman: VirtualBox! In most cases this is fine, but in rare cases it can
+    barman: prevent things such as shared folders from working properly. If you see
+    barman: shared folder errors, please make sure the guest additions within the
+    barman: virtual machine match the version of VirtualBox you have installed on
+    barman: your host and reload your VM.
+    barman: 
+    barman: Guest Additions Version: 7.2.4
+    barman: VirtualBox Version: 7.1
+==> barman: Setting hostname...
+==> barman: Configuring and enabling network interfaces...
+==> barman: Mounting shared folders...
+    barman: /home/admin_insta11/postgresql_lab => /vagrant
+==> barman: Running provisioner: ansible...
+    barman: Running ansible-playbook...
+
+PLAY [Postgres] ****************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [barman]
+ok: [node2]
+ok: [node1]
+
+TASK [install base tools] ******************************************************
+ok: [node1]
+ok: [barman]
+ok: [node2]
+
+PLAY [install postgres 14 and set up replication] ******************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [node1]
+ok: [node2]
+
+TASK [install_postgres : install postgresql-server 14] *************************
+changed: [node2]
+changed: [node1]
+
+TASK [install_postgres : enable and start service] *****************************
+ok: [node2]
+ok: [node1]
+
+TASK [postgres_replication : install base tools] *******************************
+changed: [node2]
+changed: [node1]
+
+TASK [postgres_replication : install acl for become_user] **********************
+changed: [node1]
+changed: [node2]
+
+TASK [postgres_replication : ensure postgresql is running on node1] ************
+skipping: [node2]
+ok: [node1]
+
+TASK [postgres_replication : Create replicator user] ***************************
+skipping: [node2]
+[WARNING]: Module remote_tmp /var/lib/postgresql/.ansible/tmp did not exist and
+was created with a mode of 0700, this may cause issues when running as another
+user. To avoid this, create the remote_tmp dir with the correct permissions
+manually
+changed: [node1]
+
+TASK [postgres_replication : stop postgresql-server on node2] ******************
+skipping: [node1]
+changed: [node2]
+
+TASK [postgres_replication : copy postgresql.conf] *****************************
+skipping: [node2]
+changed: [node1]
+
+TASK [postgres_replication : copy pg_hba.conf] *********************************
+skipping: [node2]
+changed: [node1]
+
+TASK [postgres_replication : restart postgresql-server on node1] ***************
+skipping: [node2]
+changed: [node1]
+
+TASK [postgres_replication : Remove files from data catalog] *******************
+skipping: [node1]
+changed: [node2]
+
+TASK [postgres_replication : copy files from master to slave] ******************
+skipping: [node1]
+changed: [node2]
+
+TASK [postgres_replication : copy postgresql.conf] *****************************
+skipping: [node1]
+changed: [node2]
+
+TASK [postgres_replication : copy pg_hba.conf] *********************************
+skipping: [node1]
+changed: [node2]
+
+TASK [postgres_replication : start postgresql-server on node2] *****************
+skipping: [node1]
+changed: [node2]
+
+PLAY [set up backup] ***********************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [node1]
+ok: [node2]
+ok: [barman]
+
+TASK [install_barman : install base tools] *************************************
+changed: [node2]
+changed: [node1]
+changed: [barman]
+
+TASK [install_barman : install acl for become_user] ****************************
+ok: [node1]
+ok: [node2]
+changed: [barman]
+
+TASK [install_barman : install barman and postgresql packages on barman] *******
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : install barman-cli and postgresql packages on nodes] ****
+skipping: [barman]
+changed: [node1]
+changed: [node2]
+
+TASK [install_barman : generate SSH key for postgres] **************************
+skipping: [node2]
+skipping: [barman]
+changed: [node1]
+
+TASK [install_barman : generate SSH key for barman] ****************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : fetch all public ssh keys node1] ************************
+skipping: [node2]
+skipping: [barman]
+changed: [node1]
+
+TASK [install_barman : transfer public key to barman] **************************
+skipping: [node2]
+skipping: [barman]
+changed: [node1 -> barman(192.168.57.13)]
+
+TASK [install_barman : fetch all public ssh keys barman] ***********************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : transfer public key to barman] **************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman -> node1(192.168.57.11)]
+
+TASK [install_barman : Create barman user] *************************************
+skipping: [node2]
+skipping: [barman]
+changed: [node1]
+
+TASK [install_barman : Add permission for barman] ******************************
+skipping: [barman]
+changed: [node1]
+changed: [node2]
+
+TASK [install_barman : Add permission for barman] ******************************
+skipping: [barman]
+changed: [node1]
+changed: [node2]
+
+TASK [install_barman : restart postgresql-server on node1] *********************
+skipping: [node2]
+skipping: [barman]
+changed: [node1]
+
+TASK [install_barman : Create DB for backup] ***********************************
+skipping: [node2]
+skipping: [barman]
+changed: [node1]
+
+TASK [install_barman : Add tables to otus_backup] ******************************
+skipping: [node2]
+skipping: [barman]
+changed: [node1]
+
+TASK [install_barman : copy .pgpass] *******************************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : copy barman.conf] ***************************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : copy node1.conf] ****************************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : barman cron] ********************************************
+skipping: [node1]
+skipping: [node2]
+[WARNING]: Module remote_tmp /var/lib/barman/.ansible/tmp did not exist and was
+created with a mode of 0700, this may cause issues when running as another
+user. To avoid this, create the remote_tmp dir with the correct permissions
+manually
+changed: [barman]
+
+TASK [install_barman : barman switch-wal node1] ********************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+TASK [install_barman : barman cron after switch] *******************************
+skipping: [node1]
+skipping: [node2]
+changed: [barman]
+
+PLAY RECAP *********************************************************************
+barman                     : ok=15   changed=12   unreachable=0    failed=0    skipped=10   rescued=0    ignored=0   
+node1                      : ok=25   changed=18   unreachable=0    failed=0    skipped=16   rescued=0    ignored=0   
+node2                      : ok=19   changed=13   unreachable=0    failed=0    skipped=22   rescued=0    ignored=0   
+
+[admin_insta11@mv334 postgresql_lab]$ 
+```
+
+Поле провизионинга ansible проверяем состояние бэкапирования и создаём бэкап - всё успешно работает, как в пункте 4 выше:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ vagrant ssh barman
+Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-160-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+ System information as of Mon Dec 28 06:34:07 AM UTC 2026
+
+  System load:           0.37
+  Usage of /:            17.1% of 30.34GB
+  Memory usage:          16%
+  Swap usage:            0%
+  Processes:             143
+  Users logged in:       0
+  IPv4 address for eth0: 10.0.2.15
+  IPv6 address for eth0: fd17:625c:f037:2:a00:27ff:fe16:ddef
+
+
+This system is built by the Bento project by Chef Software
+More information can be found at https://github.com/chef/bento
+
+Use of this system is acceptance of the OS vendor EULA and License Agreements.
+Last login: Mon Dec 28 06:33:39 2026 from 192.168.57.1
+vagrant@barman:~$ 
+vagrant@barman:~$ sudo -i
+root@barman:~# 
+root@barman:~# barman check node1
+Server node1:
+	PostgreSQL: OK
+	superuser or standard user with backup privileges: OK
+	PostgreSQL streaming: OK
+	wal_level: OK
+	replication slot: OK
+	directories: OK
+	retention policy settings: OK
+	backup maximum age: FAILED (interval provided: 4 days, latest backup age: No available backups)
+	backup minimum size: OK (0 B)
+	wal maximum age: OK (no last_wal_maximum_age provided)
+	wal size: OK (0 B)
+	compression settings: OK
+	failed backups: OK (there are 0 failed backups)
+	minimum redundancy requirements: FAILED (have 0 backups, expected at least 1)
+	pg_basebackup: OK
+	pg_basebackup compatible: OK
+	pg_basebackup supports tablespaces mapping: OK
+	systemid coherence: OK (no system Id stored on disk)
+	pg_receivexlog: OK
+	pg_receivexlog compatible: OK
+	receive-wal running: OK
+	archiver errors: OK
+root@barman:~# 
+root@barman:~# barman backup node1
+Starting backup using postgres method for server node1 in /var/lib/barman/node1/base/20261228T063642
+Backup start at LSN: 0/4000060 (000000010000000000000004, 00000060)
+Starting backup copy via pg_basebackup for 20261228T063642
+WARNING: pg_basebackup does not copy the PostgreSQL configuration files that reside outside PGDATA. Please manually backup the following files:
+	/etc/postgresql/14/main/postgresql.conf
+	/etc/postgresql/14/main/pg_hba.conf
+	/etc/postgresql/14/main/pg_ident.conf
+
+Copy done (time: 3 seconds)
+Finalising the backup.
+This is the first backup for server node1
+WAL segments preceding the current backup have been found:
+	000000010000000000000003 from server node1 has been removed
+Backup size: 33.8 MiB
+Backup end at LSN: 0/6000000 (000000010000000000000005, 00000000)
+Backup completed (start time: 2026-12-28 06:36:42.423234, elapsed time: 4 seconds)
+Processing xlog segments from streaming for node1
+	000000010000000000000004
+	000000010000000000000005
+root@barman:~# 
+root@barman:~# barman list-backup node1
+node1 20261228T063642 - Mon Dec 28 03:36:46 2026 - Size: 33.8 MiB - WAL Size: 0 B
+root@barman:~# 
+```
+
+Также проверяем состояние репликации - 
+
+На мастере Node1:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ vagrant ssh node1
+Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-160-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+ System information as of Mon Dec 28 07:33:19 AM UTC 2026
+
+  System load:           0.0
+  Usage of /:            17.2% of 30.34GB
+  Memory usage:          14%
+  Swap usage:            0%
+  Processes:             149
+  Users logged in:       0
+  IPv4 address for eth0: 10.0.2.15
+  IPv6 address for eth0: fd17:625c:f037:2:a00:27ff:fe16:ddef
+
+
+This system is built by the Bento project by Chef Software
+More information can be found at https://github.com/chef/bento
+
+Use of this system is acceptance of the OS vendor EULA and License Agreements.
+Last login: Mon Dec 28 06:33:28 2026 from 192.168.57.1
+vagrant@node1:~$ sudo -i
+root@node1:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# select * from pg_stat_replication\gx
+-[ RECORD 1 ]----+------------------------------
+pid              | 6533
+usesysid         | 16385
+usename          | barman
+application_name | barman_receive_wal
+client_addr      | 192.168.57.13
+client_hostname  | 
+client_port      | 39362
+backend_start    | 2026-12-28 03:33:35.028239-03
+backend_xmin     | 
+state            | streaming
+sent_lsn         | 0/60001E8
+write_lsn        | 0/60001E8
+flush_lsn        | 0/6000000
+replay_lsn       | 
+write_lag        | 00:00:04.393708
+flush_lag        | 01:00:38.427092
+replay_lag       | 01:03:49.872969
+sync_priority    | 0
+sync_state       | async
+reply_time       | 2026-12-28 04:37:24.097082-03
+-[ RECORD 2 ]----+------------------------------
+pid              | 6526
+usesysid         | 16384
+usename          | replication
+application_name | walreceiver
+client_addr      | 192.168.57.12
+client_hostname  | 
+client_port      | 48816
+backend_start    | 2026-12-28 03:33:28.788372-03
+backend_xmin     | 737
+state            | streaming
+sent_lsn         | 0/60001E8
+write_lsn        | 0/60001E8
+flush_lsn        | 0/60001E8
+replay_lsn       | 0/60001E8
+write_lag        | 
+flush_lag        | 
+replay_lag       | 
+sync_priority    | 0
+sync_state       | async
+reply_time       | 2026-12-28 04:37:27.183649-03
+postgres=# \q
+root@node1:~# 
+```
+
+На реплике Node2:
+
+```
+[admin_insta11@mv334 postgresql_lab]$ vagrant ssh node2
+Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 5.15.0-160-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+ System information as of Mon Dec 28 07:39:56 AM UTC 2026
+
+  System load:           0.0
+  Usage of /:            17.2% of 30.34GB
+  Memory usage:          15%
+  Swap usage:            0%
+  Processes:             148
+  Users logged in:       0
+  IPv4 address for eth0: 10.0.2.15
+  IPv6 address for eth0: fd17:625c:f037:2:a00:27ff:fe16:ddef
+
+
+This system is built by the Bento project by Chef Software
+More information can be found at https://github.com/chef/bento
+
+Use of this system is acceptance of the OS vendor EULA and License Agreements.
+Last login: Mon Dec 28 06:33:21 2026 from 192.168.57.1
+vagrant@node2:~$ 
+vagrant@node2:~$ sudo -i
+root@node2:~# 
+root@node2:~# sudo -u postgres psql
+could not change directory to "/root": Permission denied
+psql (14.25 (Ubuntu 14.25-0ubuntu0.22.04.2))
+Type "help" for help.
+
+postgres=# select * from pg_stat_wal_receiver\gx
+-[ RECORD 1 ]---------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+pid                   | 6356
+status                | streaming
+receive_start_lsn     | 0/3000000
+receive_start_tli     | 1
+written_lsn           | 0/60001E8
+flushed_lsn           | 0/60001E8
+received_tli          | 1
+last_msg_send_time    | 2026-12-28 04:42:59.047374-03
+last_msg_receipt_time | 2026-12-28 04:42:57.809871-03
+latest_end_lsn        | 0/60001E8
+latest_end_time       | 2026-12-28 03:41:53.124412-03
+slot_name             | 
+sender_host           | 192.168.57.11
+sender_port           | 5432
+conninfo              | user=replication password=******** channel_binding=prefer dbname=replication host=192.168.57.11 port=5432 fallback_application_name=walreceiver sslmode=prefer sslcompression=0 sslsni=1 ssl_min_protocol_version=TLSv1.2 gssencmode=prefer krbsrvname=postgres target_session_attrs=any
+
+postgres=# 
+```
+
+**Вывод:** настроенная репликация между Node1 и Node2 работает.
