@@ -1182,8 +1182,6 @@ otus=# select * from test;
 
 otus=# \q
 root@node1:~#
-postgres=# \q
-root@node1:~#
 ```
 
 В выводе выше видно, что после восстановления БД на Node1 из бэкапа и перезагрузки сервера PostgreSQL ранее
