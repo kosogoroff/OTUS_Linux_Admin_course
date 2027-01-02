@@ -635,6 +635,8 @@ otus_test=#
 
 ## 4. Настраиваем резервное копирование с помощью Barman
 
+### 4.1 Конфигурируем создание бэкапов с помощью Barman
+
 На Node1 устанавливаем barman-cli , генерируем ключи для аутентификации по ключам при входе с Node1 на Barman под пользователем postgres, создаём пользователя barman
 с правами суперпользователя, вносим строки для доступа пользователя barman в файл /etc/postgresql/14/main/pg_hba.conf и перегружаем сервер для применения изменений :
 
@@ -936,7 +938,11 @@ barman@barman:/root$
 
 ```
 
-### 4.1 Проверяем создание бэкапов и восстановление из них
+### 4.2 Проверяем создание бэкапов и восстановление из них с помощью Barman
+
+#### 4.2.1 Запуск процесса приёма логов
+
+Переключаем и запускаем процесс приёма логов, проверяем состояние :
 
 ```
 root@barman:~# barman switch-wal node1
@@ -972,7 +978,9 @@ Starting WAL archiving for server node1
 root@barman:~#
 ```
 
-На PostgreSQL создаём дополнительную базу данных и в ней создаём таблицу с записью:
+#### 4.2.2 Создание тестовой базы данных в PostgreSQL на Node1
+
+На Node1 PostgreSQL создаём дополнительную базу данных и в ней создаём таблицу с записью:
 
 ```
 root@node1:~# sudo -u postgres psql
@@ -1016,6 +1024,8 @@ postgres=# \l
 postgres=#
 ```
 
+#### 4.2.3 Создание бэкапа кластера Node1 с помощью Barman
+
 После этого на хосте Barman создаём бэкап кластера PosgreSQL хоста Node1:
 
 ```
@@ -1040,9 +1050,14 @@ Processing xlog segments from streaming for node1
 	000000010000000000000004
 	000000010000000000000005
 root@barman:~#
+root@barman:~# barman list-backup node1
+node1 20261227T150909 - Sun Dec 27 12:09:13 2026 - Size: 42.2 MiB - WAL Size: 0 B
+root@barman:~# 
 ```
 
-Затем на хосте Node1 в PostgreSQL server удаляем ранее созданные базы данных:
+#### 4.2.4 Удаление тестовых баз данных в PostgreSQL на Node1
+
+Затем на хосте Node1 в PostgreSQL server удаляем ранее созданные базы данных otus и otus_test:
 
 ```
 postgres=# \l
@@ -1091,7 +1106,12 @@ postgres=# \l
 postgres=# 
 ```
 
-После удаления баз данных восстанавливаем кластер на Node1 из ранее сделанного бэкапа на хосте Barman:
+В выводе выше видно, что обе созданные базы данных otus и otus_test удалены.
+
+
+#### 4.2.5 Восстановление тестовой базы данных в PostgreSQL на Node1
+
+После удаления баз данных восстанавливаем кластер на Node1 из ранее сделанного в пункте 4.2.3 бэкапа на хосте Barman:
 
 ```
 root@barman:~# barman list-backup node1
@@ -1124,23 +1144,12 @@ Your PostgreSQL server has been successfully prepared for recovery!
 root@barman:~#
 ```
 
+#### 4.2.6 Проверяем восстановленные из бэкапа базы данных на Node1
+
 Наконец, после восстановления кластера баз данных на Node1 перезагружаем PostgreSQL server, после этого
 проверяем успешное восстановление ранее удалённых баз данных и таблиц:
 
 ```
-postgres=# \l
-                                  List of databases
-   Name    |  Owner   | Encoding |   Collate   |    Ctype    |   Access privileges   
------------+----------+----------+-------------+-------------+-----------------------
- postgres  | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | 
- template0 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
-           |          |          |             |             | postgres=CTc/postgres
- template1 | postgres | UTF8     | en_US.UTF-8 | en_US.UTF-8 | =c/postgres          +
-           |          |          |             |             | postgres=CTc/postgres
-(3 rows)
-
-postgres=# \q
-root@node1:~# 
 root@node1:~# systemctl restart postgresql
 root@node1:~# 
 root@node1:~# sudo -u postgres psql
@@ -1162,9 +1171,23 @@ postgres=# \l
 (5 rows)
 
 postgres=# 
+postgres=# \c otus
+You are now connected to database "otus" as user "postgres".
+otus=# 
+otus=# select * from test;
+ id | name 
+----+------
+  1 | alex
+(1 row)
+
+otus=# \q
+root@node1:~#
 postgres=# \q
 root@node1:~#
 ```
+
+В выводе выше видно, что после восстановления БД на Node1 из бэкапа и перезагрузки сервера PostgreSQL ранее
+удалённые базы данных otus и otus_test успешно восстановлены.
 
 **Вывод:** бэкап кластера PosgreSQL Node1 с помощью утилиты Barman успешно создан на ВМ Barman, 
 кластер баз данных PosgreSQL Node1 успешно восстановлен из бэкапа.
